@@ -52,11 +52,29 @@ async function renderDashboard(){
   view.innerHTML = '<h2>Dashboard</h2><p class="sub">Loading…</p>';
   try{
     const [subs, reqs, users] = await Promise.all([
-      api('/rest/v1/app_submissions?select=id,status'),
-      api('/rest/v1/app_requests?select=id'),
-      isAdmin() ? api('/rest/v1/profiles?select=id,role') : Promise.resolve([])
+      api('/rest/v1/app_submissions?select=id,status,app_name,submitted_at&order=submitted_at.desc'),
+      api('/rest/v1/app_requests?select=id,title,created_at&order=created_at.desc'),
+      isAdmin() ? api('/rest/v1/profiles?select=id,role,display_name,created_at&order=created_at.desc') : Promise.resolve([])
     ]);
     const inReview = subs.filter(s=>s.status==='in_review').length;
+    // Last 14 days, new users per day
+    const days=[...Array(14)].map((_,i)=>{ const d=new Date(); d.setDate(d.getDate()-(13-i)); return d; });
+    const counts=days.map(d=>users.filter(u=>new Date(u.created_at).toDateString()===d.toDateString()).length);
+    const max=Math.max(1,...counts);
+    const bars=days.map((d,i)=>`<div style="flex:1;display:flex;flex-direction:column;align-items:center;gap:6px;min-width:0">
+      <div style="font-size:11px;color:var(--muted)">${counts[i]||''}</div>
+      <div style="width:100%;max-width:34px;height:${Math.round(counts[i]/max*110)}px;min-height:4px;border-radius:6px 6px 0 0;background:${counts[i]?'var(--blue)':'var(--surface2)'}"></div>
+      <div style="font-size:10px;color:var(--muted)">${d.getDate()}/${d.getMonth()+1}</div></div>`).join('');
+    // Recent activity
+    const activity=[
+      ...users.slice(0,8).map(u=>({t:u.created_at, icon:'👤', text:`<strong>${esc(u.display_name||'New user')}</strong> joined (${esc(u.role)})`})),
+      ...subs.slice(0,8).map(s=>({t:s.submitted_at, icon:'📦', text:`Submission: <strong>${esc(s.app_name||'Untitled')}</strong> — ${esc(s.status.replace(/_/g,' '))}`})),
+      ...reqs.slice(0,8).map(r=>({t:r.created_at, icon:'💡', text:`App request: <strong>${esc(r.title)}</strong>`}))
+    ].sort((a,b)=>new Date(b.t)-new Date(a.t)).slice(0,10);
+    const ago=t=>{ const m=Math.floor((Date.now()-new Date(t))/60000);
+      if(m<60) return m<=1?'just now':m+' min ago';
+      if(m<1440) return Math.floor(m/60)+' hr ago';
+      return Math.floor(m/1440)+' day ago'; };
     view.innerHTML = `<h2>Dashboard</h2><p class="sub">INDUS APPS Store, right now.</p>
       <div class="cards">
         <div class="card"><div class="num">${apps.length}</div><div class="lbl">Apps listed</div></div>
@@ -64,6 +82,12 @@ async function renderDashboard(){
         <div class="card"><div class="num">${inReview}</div><div class="lbl">Submissions in review</div></div>
         <div class="card"><div class="num">${reqs.length}</div><div class="lbl">App requests</div></div>
         ${isAdmin() ? `<div class="card"><div class="num">${users.length}</div><div class="lbl">Registered users</div></div>` : ''}
+      </div>
+      ${isAdmin() ? `<div class="panel"><h3 style="margin-bottom:4px">New users — last 14 days</h3>
+        <p class="muted small" style="margin-bottom:14px">Real sign-ups from the database.</p>
+        <div style="display:flex;gap:6px;align-items:flex-end">${bars}</div></div>` : ''}
+      <div class="panel"><h3 style="margin-bottom:12px">Recent activity</h3>
+        ${activity.length ? activity.map(a=>`<p style="padding:9px 0;border-bottom:1px solid var(--line)">${a.icon} ${a.text} <span class="muted small">· ${ago(a.t)}</span></p>`).join('') : '<p class="state">Nothing yet.</p>'}
       </div>
       <div class="panel"><h3 style="margin-bottom:12px">Apps by status</h3>
         ${['approved','coming_soon','planned'].map(s=>`<p style="padding:6px 0">${statusBadge(s)} &nbsp;${apps.filter(a=>a.status===s).length} apps</p>`).join('')}
