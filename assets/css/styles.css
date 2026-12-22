@@ -73,3 +73,5 @@ tr:last-child td{border-bottom:none}
 .msg.error{color:var(--red)}
 @keyframes shake{0%,100%{transform:none}20%{transform:translateX(-8px)}40%{transform:translateX(8px)}60%{transform:translateX(-5px)}80%{transform:translateX(5px)}}
 .shake{animation:shake .4s}
+
+.logo-img{width:100%;max-width:300px;height:auto;margin:0 auto 10px;display:block;border-radius:12px}
