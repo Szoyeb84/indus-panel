@@ -2,7 +2,7 @@
 // only admin and team accounts may enter. The database rules (RLS)
 // enforce the same limits on the server side.
 const CFG = window.INDUS_CONFIG;
-let session = JSON.parse(localStorage.getItem('indus_panel_session') || 'null');
+let session = JSON.parse(localStorage.getItem('indus_panel_session') || sessionStorage.getItem('indus_panel_session') || 'null');
 let profile = null;
 
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -44,7 +44,7 @@ function showLogin(message){
 
 function signOut(){
   session = null; profile = null;
-  localStorage.removeItem('indus_panel_session');
+  localStorage.removeItem('indus_panel_session'); sessionStorage.removeItem('indus_panel_session');
   showLogin();
 }
 
@@ -69,7 +69,13 @@ async function enterPanel(){
   return true;
 }
 
+let failedAttempts = 0, lockedUntil = 0;
 async function signIn(){
+  const lockMsg = document.getElementById('loginMsg');
+  if(Date.now() < lockedUntil){
+    lockMsg.textContent = 'Too many wrong attempts. Wait ' + Math.ceil((lockedUntil-Date.now())/1000) + ' seconds.';
+    lockMsg.classList.add('error'); return;
+  }
   const email = document.getElementById('email').value.trim();
   const password = document.getElementById('password').value;
   const msg = document.getElementById('loginMsg');
@@ -79,12 +85,33 @@ async function signIn(){
     const data = await api('/auth/v1/token?grant_type=password', {
       method:'POST', body: JSON.stringify({ email, password })
     });
-    session = data; localStorage.setItem('indus_panel_session', JSON.stringify(data));
+    session = data;
+    const store = document.getElementById('rememberMe').checked ? localStorage : sessionStorage;
+    store.setItem('indus_panel_session', JSON.stringify(data));
     await enterPanel();
-  }catch(e){ msg.textContent = e.message; }
+  }catch(e){
+    failedAttempts++;
+    if(failedAttempts >= 5){ lockedUntil = Date.now() + 60000; failedAttempts = 0;
+      msg.textContent = 'Too many wrong attempts. Locked for 1 minute.';
+    } else {
+      msg.textContent = 'Email or password is wrong. ' + (5-failedAttempts) + ' attempts left.';
+    }
+    msg.classList.add('error');
+    const card = document.querySelector('.login-card');
+    card.classList.remove('shake'); void card.offsetWidth; card.classList.add('shake');
+  }
 }
 
 document.getElementById('signInBtn').onclick = signIn;
+document.getElementById('eyeBtn').onclick = ()=>{
+  const p = document.getElementById('password');
+  p.type = p.type === 'password' ? 'text' : 'password';
+};
+['email','password'].forEach(id=>{
+  document.getElementById(id).addEventListener('focus', e=>{
+    setTimeout(()=>e.target.scrollIntoView({block:'center', behavior:'smooth'}), 300);
+  });
+});
 document.getElementById('password').addEventListener('keydown', e=>{ if(e.key==='Enter') signIn(); });
 document.getElementById('googleBtn').onclick = ()=>{
   const redirect = encodeURIComponent(location.origin + location.pathname);
