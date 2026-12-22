@@ -1,0 +1,118 @@
+// INDUS Panel — login and security. Role is read from the database;
+// only admin and team accounts may enter. The database rules (RLS)
+// enforce the same limits on the server side.
+const CFG = window.INDUS_CONFIG;
+let session = JSON.parse(localStorage.getItem('indus_panel_session') || 'null');
+let profile = null;
+
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+
+async function refreshSession(){
+  if(!session?.refresh_token) return false;
+  try{
+    const r = await fetch(CFG.supabaseUrl + '/auth/v1/token?grant_type=refresh_token', {
+      method:'POST',
+      headers:{ apikey: CFG.supabasePublishableKey, 'Content-Type':'application/json' },
+      body: JSON.stringify({ refresh_token: session.refresh_token })
+    });
+    const data = await r.json().catch(()=>null);
+    if(!r.ok || !data?.access_token) return false;
+    session = data; localStorage.setItem('indus_panel_session', JSON.stringify(data));
+    return true;
+  }catch(e){ return false; }
+}
+
+async function api(path, opts={}, retried=false){
+  const headers = { apikey: CFG.supabasePublishableKey, 'Content-Type':'application/json', ...(opts.headers||{}) };
+  if(session?.access_token && !headers.Authorization) headers.Authorization = 'Bearer ' + session.access_token;
+  const r = await fetch(CFG.supabaseUrl + path, { ...opts, headers });
+  const data = await r.json().catch(()=>null);
+  if(r.status === 401 && !retried && session?.refresh_token){
+    if(await refreshSession()) return api(path, opts, true);
+    signOut();
+    throw new Error('Session ended. Sign in again.');
+  }
+  if(!r.ok) throw new Error(data?.msg || data?.message || ('Request failed ('+r.status+')'));
+  return data;
+}
+
+function showLogin(message){
+  document.getElementById('panelView').style.display = 'none';
+  document.getElementById('loginView').style.display = 'grid';
+  if(message) document.getElementById('loginMsg').textContent = message;
+}
+
+function signOut(){
+  session = null; profile = null;
+  localStorage.removeItem('indus_panel_session');
+  showLogin();
+}
+
+async function enterPanel(){
+  // Role comes from the database, never from the page.
+  const rows = await api('/rest/v1/profiles?select=role,display_name&id=eq.' + session.user.id);
+  profile = rows[0] || null;
+  if(!profile || !['admin','team'].includes(profile.role)){
+    const email = session.user?.email || '';
+    signOut();
+    showLogin('This account does not have access here.' + (email ? ' ('+email+')' : ''));
+    return false;
+  }
+  document.getElementById('loginView').style.display = 'none';
+  document.getElementById('panelView').style.display = 'block';
+  document.getElementById('whoName').textContent = profile.display_name || session.user.email.split('@')[0];
+  document.getElementById('whoRole').textContent = profile.role === 'admin' ? 'Admin' : 'Team';
+  document.querySelectorAll('[data-admin]').forEach(el=>{
+    el.style.display = profile.role === 'admin' ? '' : 'none';
+  });
+  startPanel();
+  return true;
+}
+
+async function signIn(){
+  const email = document.getElementById('email').value.trim();
+  const password = document.getElementById('password').value;
+  const msg = document.getElementById('loginMsg');
+  if(!email || !password){ msg.textContent = 'Enter your email and password.'; return; }
+  msg.textContent = 'Please wait…';
+  try{
+    const data = await api('/auth/v1/token?grant_type=password', {
+      method:'POST', body: JSON.stringify({ email, password })
+    });
+    session = data; localStorage.setItem('indus_panel_session', JSON.stringify(data));
+    await enterPanel();
+  }catch(e){ msg.textContent = e.message; }
+}
+
+document.getElementById('signInBtn').onclick = signIn;
+document.getElementById('password').addEventListener('keydown', e=>{ if(e.key==='Enter') signIn(); });
+document.getElementById('googleBtn').onclick = ()=>{
+  const redirect = encodeURIComponent(location.origin + location.pathname);
+  location.href = CFG.supabaseUrl + '/auth/v1/authorize?provider=google&redirect_to=' + redirect;
+};
+
+// Google sign-in return: session arrives in the URL hash.
+(function handleOAuthReturn(){
+  if(location.hash.includes('access_token')){
+    const p = new URLSearchParams(location.hash.slice(1));
+    const access = p.get('access_token');
+    if(access){
+      session = { access_token: access, refresh_token: p.get('refresh_token') };
+      localStorage.setItem('indus_panel_session', JSON.stringify(session));
+      history.replaceState(null, '', location.pathname);
+    }
+  }
+})();
+
+(async function init(){
+  if(session?.access_token && !session.user){
+    try{
+      session.user = await api('/auth/v1/user');
+      localStorage.setItem('indus_panel_session', JSON.stringify(session));
+    }catch(e){ signOut(); return; }
+  }
+  if(session?.user){
+    try{ await enterPanel(); return; }catch(e){ signOut(); return; }
+  }
+  showLogin();
+})();

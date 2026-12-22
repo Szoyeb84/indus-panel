@@ -1,0 +1,55 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="robots" content="noindex, nofollow">
+<title>INDUS</title>
+<link rel="stylesheet" href="assets/css/styles.css?v=1">
+</head>
+<body>
+<div id="loginView" class="login-wrap" style="display:none">
+  <div class="login-card">
+    <div class="logo">I</div>
+    <h1>INDUS</h1>
+    <p class="muted">Sign in to continue</p>
+    <label for="email">Email</label>
+    <input id="email" type="email" autocomplete="email" placeholder="you@example.com">
+    <label for="password">Password</label>
+    <input id="password" type="password" autocomplete="current-password" placeholder="Your password">
+    <button id="signInBtn" class="btn primary full">Sign in</button>
+    <button id="googleBtn" class="btn full"><span class="gmark">G</span> Continue with Google</button>
+    <p class="msg" id="loginMsg"></p>
+  </div>
+</div>
+
+<div id="panelView" style="display:none">
+  <header>
+    <button id="menuBtn" class="iconbtn" aria-label="Menu">☰</button>
+    <div class="brand">INDUS<small id="projectLabel">INDUS APPS Store</small></div>
+    <div class="spacer"></div>
+    <select id="projectSelect" aria-label="Project">
+      <option value="indus-apps-store">INDUS APPS Store</option>
+      <option value="indus-arena">INDUS Arena</option>
+    </select>
+    <div class="who"><div id="whoName"></div><div class="muted small" id="whoRole"></div></div>
+    <button class="iconbtn" onclick="signOut()">Sign out</button>
+  </header>
+  <div class="layout">
+    <aside id="sidebar">
+      <button data-view="dashboard" class="active"><span>▦</span> Dashboard</button>
+      <button data-view="apps"><span>▤</span> Apps</button>
+      <button data-view="addapp" data-admin><span>＋</span> Add app</button>
+      <button data-view="submissions"><span>✓</span> Submissions</button>
+      <button data-view="requests"><span>☰</span> Request Board</button>
+      <button data-view="users" data-admin><span>◉</span> Users &amp; roles</button>
+    </aside>
+    <main id="view"></main>
+  </div>
+</div>
+
+<script src="assets/js/config.js?v=1"></script>
+<script src="assets/js/auth.js?v=1"></script>
+<script src="assets/js/panel.js?v=1"></script>
+</body>
+</html>

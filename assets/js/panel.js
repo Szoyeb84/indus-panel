@@ -1,0 +1,260 @@
+// INDUS Panel — dashboard, apps, submissions, requests, users.
+// Admin sees everything. Team can check submissions but cannot give
+// final approval; the database enforces the same rule.
+const view = document.getElementById('view');
+let currentView = 'dashboard';
+let apps = [], categories = [], projects = [];
+
+const isAdmin = () => profile?.role === 'admin';
+const catName = id => (categories.find(c=>c.id===id)||{}).name || '—';
+const statusBadge = s => {
+  const cls = {approved:'green', coming_soon:'blue', planned:'', in_review:'blue', checked_by_team:'blue', rejected:'red'}[s] || '';
+  const label = {approved:'Available', coming_soon:'Coming Soon', planned:'Planned', in_review:'In review', checked_by_team:'Checked by team', rejected:'Rejected', draft:'Draft', open:'Open', building:'Building', done:'Done'}[s] || s;
+  return `<span class="badge ${cls}">${esc(label)}</span>`;
+};
+
+function startPanel(){
+  document.querySelectorAll('aside button').forEach(b=>{
+    b.onclick = ()=>{
+      currentView = b.dataset.view;
+      document.querySelectorAll('aside button').forEach(x=>x.classList.toggle('active', x===b));
+      document.getElementById('sidebar').classList.remove('open');
+      render();
+    };
+  });
+  document.getElementById('menuBtn').onclick = ()=>document.getElementById('sidebar').classList.toggle('open');
+  document.getElementById('projectSelect').onchange = e=>{
+    const p = projects.find(x=>x.slug===e.target.value);
+    document.getElementById('projectLabel').textContent = p ? p.name : e.target.value;
+    if(e.target.value !== 'indus-apps-store'){
+      view.innerHTML = `<h2>${esc(p ? p.name : 'Project')}</h2><p class="sub">This project will be managed from here when its build starts.</p>`;
+      return;
+    }
+    render();
+  };
+  loadBase().then(render);
+}
+
+async function loadBase(){
+  [categories, projects, apps] = await Promise.all([
+    api('/rest/v1/categories?select=*&order=sort_order'),
+    api('/rest/v1/projects?select=*&order=name'),
+    api('/rest/v1/apps?select=*&order=is_featured.desc,name')
+  ]);
+}
+
+function render(){
+  ({dashboard:renderDashboard, apps:renderApps, addapp:renderAddApp,
+    submissions:renderSubmissions, requests:renderRequests, users:renderUsers}[currentView] || renderDashboard)();
+}
+
+async function renderDashboard(){
+  view.innerHTML = '<h2>Dashboard</h2><p class="sub">Loading…</p>';
+  try{
+    const [subs, reqs, users] = await Promise.all([
+      api('/rest/v1/app_submissions?select=id,status'),
+      api('/rest/v1/app_requests?select=id'),
+      isAdmin() ? api('/rest/v1/profiles?select=id,role') : Promise.resolve([])
+    ]);
+    const inReview = subs.filter(s=>s.status==='in_review').length;
+    view.innerHTML = `<h2>Dashboard</h2><p class="sub">INDUS APPS Store, right now.</p>
+      <div class="cards">
+        <div class="card"><div class="num">${apps.length}</div><div class="lbl">Apps listed</div></div>
+        <div class="card"><div class="num">${apps.filter(a=>a.is_featured).length}</div><div class="lbl">Spotlight banners</div></div>
+        <div class="card"><div class="num">${inReview}</div><div class="lbl">Submissions in review</div></div>
+        <div class="card"><div class="num">${reqs.length}</div><div class="lbl">App requests</div></div>
+        ${isAdmin() ? `<div class="card"><div class="num">${users.length}</div><div class="lbl">Registered users</div></div>` : ''}
+      </div>
+      <div class="panel"><h3 style="margin-bottom:12px">Apps by status</h3>
+        ${['approved','coming_soon','planned'].map(s=>`<p style="padding:6px 0">${statusBadge(s)} &nbsp;${apps.filter(a=>a.status===s).length} apps</p>`).join('')}
+      </div>`;
+  }catch(e){ view.innerHTML = '<h2>Dashboard</h2><p class="state">'+esc(e.message)+'</p>'; }
+}
+
+function renderApps(){
+  view.innerHTML = `<h2>Apps</h2><p class="sub">Every app on the store. Spotlight banners appear at the top of the store.</p>
+    <div class="panel"><table>
+      <tr><th>App</th><th>Category</th><th>Status</th><th>Spotlight</th>${isAdmin()?'<th>Actions</th>':''}</tr>
+      ${apps.map(a=>`<tr>
+        <td><div class="appcell">${a.icon_url ? `<img src="${esc(storeIcon(a.icon_url))}" alt="">` : `<div class="fallback">${esc(a.name[0])}</div>`}
+          <div><strong>${esc(a.name)}</strong><div class="muted small">${esc(a.developer_name||'')}</div></div></div></td>
+        <td>${esc(catName(a.category_id))}</td>
+        <td>${statusBadge(a.status)}</td>
+        <td>${a.is_featured ? '<span class="badge blue">On</span>' : '<span class="badge">Off</span>'}</td>
+        ${isAdmin() ? `<td><div class="rowbtns">
+          <button class="btn small" onclick="toggleFeatured('${a.id}', ${!a.is_featured})">${a.is_featured?'Remove banner':'Add banner'}</button>
+          <select style="width:auto;padding:7px 10px;border-radius:999px;font-size:13px" onchange="setAppStatus('${a.id}', this.value)">
+            ${['coming_soon','planned','approved'].map(s=>`<option value="${s}" ${a.status===s?'selected':''}>${{coming_soon:'Coming Soon',planned:'Planned',approved:'Available'}[s]}</option>`).join('')}
+          </select>
+        </div></td>` : ''}
+      </tr>`).join('')}
+    </table></div>`;
+}
+
+function storeIcon(url){
+  // App icons live on the store site; show them from there.
+  return url.startsWith('http') ? url : 'https://szoyeb84.github.io/Indus-apps-store/' + url;
+}
+
+async function toggleFeatured(id, value){
+  try{
+    await api('/rest/v1/apps?id=eq.'+id, { method:'PATCH', headers:{Prefer:'return=minimal'}, body: JSON.stringify({ is_featured: value }) });
+    await loadBase(); renderApps();
+  }catch(e){ alert(e.message); }
+}
+
+async function setAppStatus(id, status){
+  try{
+    await api('/rest/v1/apps?id=eq.'+id, { method:'PATCH', headers:{Prefer:'return=minimal'}, body: JSON.stringify({ status }) });
+    await loadBase(); renderApps();
+  }catch(e){ alert(e.message); }
+}
+
+function renderAddApp(){
+  if(!isAdmin()){ view.innerHTML = '<p class="state">Only the admin can add apps.</p>'; return; }
+  view.innerHTML = `<h2>Add app</h2><p class="sub">List an app on the store. For apps that are not yours, add the permission note — who gave permission and when.</p>
+    <div class="panel"><form class="form" id="addAppForm">
+      <div class="two">
+        <label>App name<input name="name" required placeholder="App name"></label>
+        <label>Developer name<input name="developer_name" required placeholder="Who made it"></label>
+      </div>
+      <div class="two">
+        <label>Category<select name="category_id">${categories.map(c=>`<option value="${c.id}">${esc(c.name)}</option>`).join('')}</select></label>
+        <label>Status<select name="status"><option value="coming_soon">Coming Soon</option><option value="planned">Planned</option><option value="approved">Available</option></select></label>
+      </div>
+      <label>Short description<input name="short_description" placeholder="One honest line about the app"></label>
+      <label>Full description<textarea name="full_description" rows="4" placeholder="What the app does, in plain words"></textarea></label>
+      <div class="two">
+        <label>Download type<select name="source_type"><option value="official_link">Official download link</option><option value="hosted_apk">APK on our store</option><option value="permission_pending">Permission pending</option></select></label>
+        <label>Official download URL<input name="official_url" placeholder="https://…"></label>
+      </div>
+      <label>Permission note (for apps that are not yours)<input name="permission_note" placeholder="Permission from … on … (keep the written proof)"></label>
+      <div class="two">
+        <label>Size (MB)<input name="size_mb" type="number" step="0.1" min="0" placeholder="Leave empty if unknown"></label>
+        <label>Data usage<input name="data_usage" placeholder="e.g. Works offline"></label>
+      </div>
+      <label>Permissions, explained plainly<input name="permissions_info" placeholder="e.g. Camera — only to scan codes"></label>
+      <button class="btn primary" type="submit">Add to store</button>
+      <p class="msg" id="addMsg"></p>
+    </form></div>`;
+  document.getElementById('addAppForm').onsubmit = async e=>{
+    e.preventDefault();
+    const f = new FormData(e.target);
+    const name = f.get('name').trim();
+    const slug = name.toLowerCase().replace(/[^a-z0-9]+/g,'-').replace(/^-|-$/g,'');
+    const msg = document.getElementById('addMsg');
+    const body = {
+      slug, name,
+      developer_name: f.get('developer_name').trim(),
+      category_id: f.get('category_id'),
+      status: f.get('status'),
+      short_description: f.get('short_description').trim() || null,
+      description: f.get('full_description').trim() || null,
+      source_type: f.get('source_type'),
+      official_url: f.get('official_url').trim() || null,
+      size_mb: f.get('size_mb') ? Number(f.get('size_mb')) : null,
+      data_usage: f.get('data_usage').trim() || null,
+      permissions_info: [f.get('permissions_info').trim(), f.get('permission_note').trim() ? 'Permission: '+f.get('permission_note').trim() : ''].filter(Boolean).join(' · ') || null
+    };
+    try{
+      await api('/rest/v1/apps', { method:'POST', headers:{Prefer:'return=minimal'}, body: JSON.stringify(body) });
+      await loadBase();
+      msg.textContent = 'Added. It is now on the store.';
+      e.target.reset();
+    }catch(err){ msg.textContent = err.message; }
+  };
+}
+
+async function renderSubmissions(){
+  view.innerHTML = '<h2>Submissions</h2><p class="sub">Loading…</p>';
+  try{
+    const subs = await api('/rest/v1/app_submissions?select=*&order=submitted_at.desc');
+    view.innerHTML = `<h2>Submissions</h2><p class="sub">Developer submissions. Team checks, admin decides.</p>
+      <div class="panel">${subs.length ? `<table>
+        <tr><th>App</th><th>Type</th><th>Version</th><th>Status</th><th>Actions</th></tr>
+        ${subs.map(s=>`<tr>
+          <td><strong>${esc(s.app_name || 'Untitled')}</strong><div class="muted small">${esc(s.short_description||'')}</div></td>
+          <td>${s.submission_type==='update' ? 'Update' : 'New app'}</td>
+          <td>${esc(s.version||'—')}</td>
+          <td>${statusBadge(s.status)}</td>
+          <td><div class="rowbtns">
+            ${s.status==='in_review' ? `<button class="btn small" onclick="setSubmission('${s.id}','checked_by_team')">Mark checked</button>` : ''}
+            ${isAdmin() && ['in_review','checked_by_team'].includes(s.status) ? `
+              <button class="btn small primary" onclick="setSubmission('${s.id}','approved')">Approve</button>
+              <button class="btn small danger" onclick="rejectSubmission('${s.id}')">Reject</button>` : ''}
+          </div></td>
+        </tr>`).join('')}
+      </table>` : '<p class="state">No submissions yet. When developers submit apps, they will appear here.</p>'}</div>`;
+  }catch(e){ view.innerHTML = '<h2>Submissions</h2><p class="state">'+esc(e.message)+'</p>'; }
+}
+
+async function setSubmission(id, status, notes){
+  try{
+    await api('/rest/v1/app_submissions?id=eq.'+id, {
+      method:'PATCH', headers:{Prefer:'return=minimal'},
+      body: JSON.stringify({ status, reviewer_notes: notes || null, reviewed_at: new Date().toISOString() })
+    });
+    renderSubmissions();
+  }catch(e){ alert(e.message); }
+}
+
+function rejectSubmission(id){
+  const reason = prompt('Reason for rejection (the developer will see this):');
+  if(reason === null) return;
+  if(!reason.trim()){ alert('A reason is required — that is our honest-store rule.'); return; }
+  setSubmission(id, 'rejected', reason.trim());
+}
+
+async function renderRequests(){
+  view.innerHTML = '<h2>Request Board</h2><p class="sub">Loading…</p>';
+  try{
+    const reqs = await api('/rest/v1/app_requests?select=*,app_request_votes(count)&order=created_at.desc');
+    view.innerHTML = `<h2>Request Board</h2><p class="sub">Apps users are asking for, with votes.</p>
+      <div class="panel">${reqs.length ? `<table>
+        <tr><th>Request</th><th>Votes</th><th>Status</th>${isAdmin()?'<th>Actions</th>':''}</tr>
+        ${reqs.map(r=>`<tr>
+          <td><strong>${esc(r.title)}</strong><div class="muted small">${esc(r.description||'')}</div></td>
+          <td>${r.app_request_votes?.[0]?.count ?? 0}</td>
+          <td>${statusBadge(r.status)}</td>
+          ${isAdmin() ? `<td><select style="width:auto;padding:7px 10px;border-radius:999px;font-size:13px" onchange="setRequestStatus('${r.id}', this.value)">
+            ${['open','building','done'].map(s=>`<option value="${s}" ${r.status===s?'selected':''}>${s[0].toUpperCase()+s.slice(1)}</option>`).join('')}
+          </select></td>` : ''}
+        </tr>`).join('')}
+      </table>` : '<p class="state">No requests yet.</p>'}</div>`;
+  }catch(e){ view.innerHTML = '<h2>Request Board</h2><p class="state">'+esc(e.message)+'</p>'; }
+}
+
+async function setRequestStatus(id, status){
+  try{
+    await api('/rest/v1/app_requests?id=eq.'+id, { method:'PATCH', headers:{Prefer:'return=minimal'}, body: JSON.stringify({ status }) });
+    renderRequests();
+  }catch(e){ alert(e.message); }
+}
+
+async function renderUsers(){
+  if(!isAdmin()){ view.innerHTML = '<p class="state">Only the admin can manage users.</p>'; return; }
+  view.innerHTML = '<h2>Users &amp; roles</h2><p class="sub">Loading…</p>';
+  try{
+    const users = await api('/rest/v1/profiles?select=id,display_name,role,created_at&order=created_at');
+    view.innerHTML = `<h2>Users &amp; roles</h2><p class="sub">Change a role here. Only you can do this.</p>
+      <div class="panel"><table>
+        <tr><th>Name</th><th>Role</th><th>Joined</th><th>Change role</th></tr>
+        ${users.map(u=>`<tr>
+          <td><strong>${esc(u.display_name || '—')}</strong></td>
+          <td><span class="badge ${u.role==='admin'?'blue':''}">${esc(u.role)}</span></td>
+          <td>${new Date(u.created_at).toLocaleDateString('en-IN')}</td>
+          <td><select style="width:auto;padding:7px 10px;border-radius:999px;font-size:13px" onchange="setRole('${u.id}', this.value)">
+            ${['user','developer','team','admin'].map(r=>`<option value="${r}" ${u.role===r?'selected':''}>${r[0].toUpperCase()+r.slice(1)}</option>`).join('')}
+          </select></td>
+        </tr>`).join('')}
+      </table></div>`;
+  }catch(e){ view.innerHTML = '<h2>Users &amp; roles</h2><p class="state">'+esc(e.message)+'</p>'; }
+}
+
+async function setRole(id, role){
+  if(!confirm('Change this account to ' + role + '?')){ renderUsers(); return; }
+  try{
+    await api('/rest/v1/profiles?id=eq.'+id, { method:'PATCH', headers:{Prefer:'return=minimal'}, body: JSON.stringify({ role }) });
+    renderUsers();
+  }catch(e){ alert(e.message); renderUsers(); }
+}
