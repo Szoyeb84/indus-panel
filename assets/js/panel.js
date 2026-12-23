@@ -106,6 +106,7 @@ function renderApps(){
         <td>${statusBadge(a.status)}</td>
         <td>${a.is_featured ? '<span class="badge blue">On</span>' : '<span class="badge">Off</span>'}</td>
         ${isAdmin() ? `<td><div class="rowbtns">
+          <button class="btn small" onclick="editApp('${a.id}')">Edit</button>
           <button class="btn small" onclick="toggleFeatured('${a.id}', ${!a.is_featured})">${a.is_featured?'Remove banner':'Add banner'}</button>
           <select style="width:auto;padding:7px 10px;border-radius:999px;font-size:13px" onchange="setAppStatus('${a.id}', this.value)">
             ${['coming_soon','planned','approved'].map(s=>`<option value="${s}" ${a.status===s?'selected':''}>${{coming_soon:'Coming Soon',planned:'Planned',approved:'Available'}[s]}</option>`).join('')}
@@ -118,6 +119,76 @@ function renderApps(){
 function storeIcon(url){
   // App icons live on the store site; show them from there.
   return url.startsWith('http') ? url : 'https://szoyeb84.github.io/Indus-apps-store/' + url;
+}
+
+
+function editApp(id){
+  const a = apps.find(x=>x.id===id);
+  if(!a) return;
+  view.innerHTML = `<h2>Edit app</h2><p class="sub">${esc(a.name)} — changes appear on the store right away.</p>
+    <div class="panel"><form class="form" id="editForm">
+      <div class="two">
+        <label>App name<input name="name" required value="${esc(a.name)}"></label>
+        <label>Developer name<input name="developer_name" value="${esc(a.developer_name||'')}"></label>
+      </div>
+      <div class="two">
+        <label>Category<select name="category_id">${categories.map(c=>`<option value="${c.id}" ${a.category_id===c.id?'selected':''}>${esc(c.name)}</option>`).join('')}</select></label>
+        <label>Status<select name="status">${['coming_soon','planned','approved'].map(st=>`<option value="${st}" ${a.status===st?'selected':''}>${{coming_soon:'Coming Soon',planned:'Planned',approved:'Available'}[st]}</option>`).join('')}</select></label>
+      </div>
+      <label>Short description<input name="short_description" value="${esc(a.short_description||'')}" placeholder="One honest line"></label>
+      <label>Full description<textarea name="description" rows="4">${esc(a.description||'')}</textarea></label>
+      <div class="two">
+        <label>Version<input name="version" value="${esc(a.version||'')}" placeholder="e.g. 1.0"></label>
+        <label>Size (MB)<input name="size_mb" type="number" step="0.1" min="0" value="${a.size_mb??''}"></label>
+      </div>
+      <div class="two">
+        <label>Download type<select name="source_type">${['official_link','hosted_apk','permission_pending'].map(t=>`<option value="${t}" ${a.source_type===t?'selected':''}>${{official_link:'Official download link',hosted_apk:'APK on our store',permission_pending:'Permission pending'}[t]}</option>`).join('')}</select></label>
+        <label>Official download URL<input name="official_url" value="${esc(a.official_url||'')}" placeholder="https://…"></label>
+      </div>
+      <label>Icon URL<input name="icon_url" value="${esc(a.icon_url||'')}" placeholder="Photo upload is coming; link for now"></label>
+      <div class="two">
+        <label>Data usage<input name="data_usage" value="${esc(a.data_usage||'')}" placeholder="e.g. Works offline"></label>
+        <label>Runs on weak phones?<select name="works_on_low_end">
+          <option value="" ${a.works_on_low_end==null?'selected':''}>Not checked yet</option>
+          <option value="true" ${a.works_on_low_end===true?'selected':''}>Yes</option>
+          <option value="false" ${a.works_on_low_end===false?'selected':''}>No, needs a good phone</option>
+        </select></label>
+      </div>
+      <label>Permissions, explained plainly<input name="permissions_info" value="${esc(a.permissions_info||'')}" placeholder="e.g. Camera — only to scan codes"></label>
+      <label>What's new<textarea name="whats_new" rows="2" placeholder="What changed in this version">${esc(a.whats_new||'')}</textarea></label>
+      <div class="rowbtns">
+        <button class="btn primary" type="submit">Save changes</button>
+        <button class="btn" type="button" onclick="renderApps()">Back to apps</button>
+      </div>
+      <p class="msg" id="editMsg"></p>
+    </form></div>`;
+  document.getElementById('editForm').onsubmit = async e=>{
+    e.preventDefault();
+    const f = new FormData(e.target);
+    const msg = document.getElementById('editMsg');
+    const body = {
+      name: f.get('name').trim(),
+      developer_name: f.get('developer_name').trim() || null,
+      category_id: f.get('category_id'),
+      status: f.get('status'),
+      short_description: f.get('short_description').trim() || null,
+      description: f.get('description').trim() || null,
+      version: f.get('version').trim() || null,
+      size_mb: f.get('size_mb') ? Number(f.get('size_mb')) : null,
+      source_type: f.get('source_type'),
+      official_url: f.get('official_url').trim() || null,
+      icon_url: f.get('icon_url').trim() || null,
+      data_usage: f.get('data_usage').trim() || null,
+      works_on_low_end: f.get('works_on_low_end') === '' ? null : f.get('works_on_low_end') === 'true',
+      permissions_info: f.get('permissions_info').trim() || null,
+      whats_new: f.get('whats_new').trim() || null
+    };
+    try{
+      await api('/rest/v1/apps?id=eq.'+id, { method:'PATCH', headers:{Prefer:'return=minimal'}, body: JSON.stringify(body) });
+      await loadBase();
+      msg.textContent = 'Saved. The store now shows the new details.';
+    }catch(err){ msg.textContent = err.message; }
+  };
 }
 
 async function toggleFeatured(id, value){
