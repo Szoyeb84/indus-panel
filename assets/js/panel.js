@@ -186,8 +186,17 @@ function editApp(id){
                   'Content-Type': file.type, 'x-upsert':'true' },
         body: file });
       if(!r.ok) throw new Error('Upload failed. Try again.');
+      const oldUrl = document.getElementById('iconUrl').value;
       document.getElementById('iconUrl').value =
         CFG.supabaseUrl + '/storage/v1/object/public/app-icons/' + path;
+      const marker = '/storage/v1/object/public/app-icons/';
+      if(oldUrl && oldUrl.includes(marker)){
+        const oldPath = oldUrl.split(marker)[1];
+        fetch(CFG.supabaseUrl + '/storage/v1/object/app-icons/' + oldPath, {
+          method:'DELETE',
+          headers:{ apikey: CFG.supabasePublishableKey, Authorization:'Bearer '+session.access_token }
+        }).catch(()=>{});
+      }
       msg.textContent = 'Icon uploaded. Press Save changes.';
     }catch(err){ msg.textContent = err.message; }
   };
