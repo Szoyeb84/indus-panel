@@ -58,6 +58,23 @@ async function enterPanel(){
     showLogin('This account does not have access here.' + (email ? ' ('+email+')' : ''));
     return false;
   }
+  // INDUS Auth second lock: daily code from Telegram bot.
+  try{
+    const linked = await api('/rest/v1/rpc/has_telegram_link', { method:'POST', body:'{}' });
+    if(linked){
+      if(sessionStorage.getItem('indus_auth_ok') !== new Date().toDateString()){
+        const code = prompt('INDUS Auth: aaj ka code Telegram se dalo');
+        const ok = code && await api('/rest/v1/rpc/verify_daily_code', { method:'POST', body: JSON.stringify({ p_code: code.trim() }) });
+        if(!ok){ signOut(); showLogin('INDUS Auth code galat hai. Phir login karo.'); return false; }
+        sessionStorage.setItem('indus_auth_ok', new Date().toDateString());
+      }
+    } else if(!localStorage.getItem('indus_auth_link_asked')){
+      localStorage.setItem('indus_auth_link_asked','1');
+      if(confirm('INDUS Auth jodna hai? Telegram bot khulega, Start dabana.')){
+        window.open('https://t.me/INDUSAuthbot?start=' + session.user.id, '_blank');
+      }
+    }
+  }catch(e){ /* auth check optional until linked */ }
   document.getElementById('loginView').style.display = 'none';
   document.getElementById('panelView').style.display = 'block';
   document.getElementById('whoName').textContent = profile.display_name || session.user.email.split('@')[0];
