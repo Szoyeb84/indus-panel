@@ -45,7 +45,7 @@ async function loadBase(){
 
 function render(){
   ({dashboard:renderDashboard, apps:renderApps, addapp:renderAddApp,
-    submissions:renderSubmissions, requests:renderRequests, users:renderUsers}[currentView] || renderDashboard)();
+    submissions:renderSubmissions, requests:renderRequests, users:renderUsers, site:renderSite}[currentView] || renderDashboard)();
 }
 
 async function renderDashboard(){
@@ -390,4 +390,30 @@ async function setRole(id, role){
     await api('/rest/v1/profiles?id=eq.'+id, { method:'PATCH', headers:{Prefer:'return=minimal'}, body: JSON.stringify({ role }) });
     renderUsers();
   }catch(e){ alert(e.message); renderUsers(); }
+}
+
+
+async function renderSite(){
+  const view=document.getElementById('view');
+  view.innerHTML='<h2>Site control</h2><p class="state">Loading…</p>';
+  try{
+    const rows=await api('/rest/v1/site_settings?select=value&key=eq.maintenance');
+    const on=!!rows?.[0]?.value?.on;
+    view.innerHTML=`<h2>Site control</h2>
+      <div class="card">
+        <h3>Maintenance mode</h3>
+        <p class="muted">When ON, visitors see a 404 maintenance page. You and your team still see the real store.</p>
+        <p><strong>Status:</strong> ${on?'<span style="color:#c0392b">Site is CLOSED for visitors</span>':'<span style="color:#1a9e54">Site is OPEN for everyone</span>'}</p>
+        <button class="btn ${on?'primary':''}" id="maintBtn">${on?'Open the site':'Close the site'}</button>
+        <p class="msg" id="maintMsg"></p>
+      </div>`;
+    document.getElementById('maintBtn').onclick=async()=>{
+      const msg=document.getElementById('maintMsg');
+      try{
+        await api('/rest/v1/site_settings?key=eq.maintenance',{method:'PATCH',
+          headers:{Prefer:'return=minimal'},body:JSON.stringify({value:{on:!on}})});
+        renderSite();
+      }catch(e){ msg.textContent=e.message; }
+    };
+  }catch(e){ view.innerHTML='<h2>Site control</h2><p class="state">'+esc(e.message)+'</p>'; }
 }
