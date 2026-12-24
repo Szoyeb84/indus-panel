@@ -62,12 +62,8 @@ async function enterPanel(){
   try{
     const linked = await api('/rest/v1/rpc/has_telegram_link', { method:'POST', body:'{}' });
     if(linked){
-      if(sessionStorage.getItem('indus_auth_ok') !== new Date().toDateString()){
-        const code = prompt('INDUS Auth: aaj ka code Telegram se dalo');
-        const ok = code && await api('/rest/v1/rpc/verify_daily_code', { method:'POST', body: JSON.stringify({ p_code: code.trim() }) });
-        if(!ok){ signOut(); showLogin('INDUS Auth code galat hai. Phir login karo.'); return false; }
-        sessionStorage.setItem('indus_auth_ok', new Date().toDateString());
-      }
+      const ok = await askAuthCode();
+      if(!ok) return false;
     } else {
       if(confirm('INDUS Auth jodna hai? Telegram bot khulega, Start dabana.')){
         window.open('https://t.me/INDUSAuthbot?start=' + session.user.id, '_blank');
@@ -83,6 +79,29 @@ async function enterPanel(){
   });
   startPanel();
   return true;
+}
+
+
+function askAuthCode(){
+  return new Promise(resolve=>{
+    document.getElementById('loginView').style.display='none';
+    const view=document.getElementById('authView'); view.style.display='grid';
+    const input=document.getElementById('authCode'), msg=document.getElementById('authMsg');
+    input.value=''; msg.textContent=''; setTimeout(()=>input.focus(),100);
+    const submit=async()=>{
+      const code=input.value.trim(); if(code.length<6){ msg.textContent='6 ank ka code dalo.'; return; }
+      msg.textContent='Check ho raha hai…';
+      try{
+        const ok=await api('/rest/v1/rpc/verify_daily_code',{method:'POST',body:JSON.stringify({p_code:code})});
+        if(ok){ view.style.display='none'; resolve(true); }
+        else { msg.textContent='Code galat hai. Telegram pe aaj ka code dekho.'; msg.classList.add('error');
+          const card=view.querySelector('.login-card'); card.classList.remove('shake'); void card.offsetWidth; card.classList.add('shake'); }
+      }catch(e){ msg.textContent='Kuch gadbad hui. Phir try karo.'; }
+    };
+    document.getElementById('authBtn').onclick=submit;
+    input.onkeydown=e=>{ if(e.key==='Enter') submit(); };
+    input.oninput=()=>{ input.value=input.value.replace(/\D/g,''); if(input.value.length===6) submit(); };
+  });
 }
 
 let failedAttempts = 0, lockedUntil = 0;
