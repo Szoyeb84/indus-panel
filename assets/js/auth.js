@@ -68,8 +68,7 @@ async function enterPanel(){
         if(!ok){ signOut(); showLogin('INDUS Auth code galat hai. Phir login karo.'); return false; }
         sessionStorage.setItem('indus_auth_ok', new Date().toDateString());
       }
-    } else if(!localStorage.getItem('indus_auth_link_asked')){
-      localStorage.setItem('indus_auth_link_asked','1');
+    } else {
       if(confirm('INDUS Auth jodna hai? Telegram bot khulega, Start dabana.')){
         window.open('https://t.me/INDUSAuthbot?start=' + session.user.id, '_blank');
       }
