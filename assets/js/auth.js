@@ -65,7 +65,7 @@ async function enterPanel(){
       const ok = await askAuthCode();
       if(!ok) return false;
     } else {
-      if(confirm('INDUS Auth jodna hai? Telegram bot khulega, Start dabana.')){
+      if(confirm('Set up INDUS Auth?')){
         window.open('https://t.me/INDUSAuthbot?start=' + session.user.id, '_blank');
       }
     }
@@ -86,24 +86,47 @@ function askAuthCode(){
   return new Promise(resolve=>{
     document.getElementById('loginView').style.display='none';
     const view=document.getElementById('authView'); view.style.display='grid';
-    const input=document.getElementById('authCode'), msg=document.getElementById('authMsg');
-    input.value=''; msg.textContent=''; setTimeout(()=>input.focus(),100);
+    const boxes=[...view.querySelectorAll('.otpbox')];
+    const msg=document.getElementById('authMsg');
+    boxes.forEach(b=>b.value=''); msg.textContent=''; msg.classList.remove('error');
+    setTimeout(()=>boxes[0].focus(),100);
+    const code=()=>boxes.map(b=>b.value).join('');
     const submit=async()=>{
-      const code=input.value.trim(); if(code.length<6){ msg.textContent='6 ank ka code dalo.'; return; }
-      msg.textContent='Check ho raha hai…';
+      if(code().length<6){ msg.textContent='Enter the 6-digit code.'; return; }
+      msg.textContent='Checking…';
       try{
-        const ok=await api('/rest/v1/rpc/verify_daily_code',{method:'POST',body:JSON.stringify({p_code:code})});
-        if(ok){ view.style.display='none'; resolve(true); }
-        else { msg.textContent='Code galat hai. Telegram pe aaj ka code dekho.'; msg.classList.add('error');
-          const card=view.querySelector('.login-card'); card.classList.remove('shake'); void card.offsetWidth; card.classList.add('shake'); }
-      }catch(e){ msg.textContent='Kuch gadbad hui. Phir try karo.'; }
+        const ok=await api('/rest/v1/rpc/verify_daily_code',{method:'POST',body:JSON.stringify({p_code:code()})});
+        if(ok){ msg.textContent='✓ Verified'; msg.style.color='#1a9e54';
+          setTimeout(()=>{ view.style.display='none'; resolve(true); },500); }
+        else { msg.textContent='Wrong code. Try again.'; msg.classList.add('error');
+          boxes.forEach(b=>{b.value=''; b.style.borderColor='#e05252';});
+          const card=view.querySelector('.login-card'); card.classList.remove('shake'); void card.offsetWidth; card.classList.add('shake');
+          boxes[0].focus(); }
+      }catch(e){ msg.textContent='Something went wrong. Try again.'; }
     };
+    boxes.forEach((b,i)=>{
+      b.oninput=()=>{ b.value=b.value.replace(/\D/g,'').slice(-1); b.style.borderColor='#2b7de0';
+        if(b.value && i<5) boxes[i+1].focus();
+        if(code().length===6) submit(); };
+      b.onkeydown=e=>{ if(e.key==='Backspace' && !b.value && i>0) boxes[i-1].focus();
+        if(e.key==='Enter') submit(); };
+      b.onpaste=e=>{ e.preventDefault();
+        const t=(e.clipboardData.getData('text')||'').replace(/\D/g,'').slice(0,6);
+        t.split('').forEach((ch,j)=>{ if(boxes[j]) boxes[j].value=ch; });
+        if(t.length===6) submit(); };
+    });
     document.getElementById('authBtn').onclick=submit;
-    input.onkeydown=e=>{ if(e.key==='Enter') submit(); };
-    input.oninput=()=>{ input.value=input.value.replace(/\D/g,''); if(input.value.length===6) submit(); };
+    document.getElementById('resendBtn').onclick=async()=>{
+      msg.textContent='Sending…';
+      try{
+        const r=await fetch(CFG.supabaseUrl+'/functions/v1/indus-auth?action=resend',
+          {headers:{apikey:CFG.supabasePublishableKey,Authorization:'Bearer '+session.access_token}});
+        const d=await r.json().catch(()=>null);
+        msg.textContent=d?.ok ? 'New code sent.' : 'Could not send. Try again.';
+      }catch(e){ msg.textContent='Could not send. Try again.'; }
+    };
   });
 }
-
 let failedAttempts = 0, lockedUntil = 0;
 async function signIn(){
   const lockMsg = document.getElementById('loginMsg');
