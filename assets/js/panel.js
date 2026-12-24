@@ -145,7 +145,16 @@ function editApp(id){
         <label>Download type<select name="source_type">${['official_link','hosted_apk','permission_pending'].map(t=>`<option value="${t}" ${a.source_type===t?'selected':''}>${{official_link:'Official download link',hosted_apk:'APK on our store',permission_pending:'Permission pending'}[t]}</option>`).join('')}</select></label>
         <label>Official download URL<input name="official_url" value="${esc(a.official_url||'')}" placeholder="https://…"></label>
       </div>
-      <label>Icon URL<input name="icon_url" value="${esc(a.icon_url||'')}" placeholder="Photo upload is coming; link for now"></label>
+      <label>App icon</label>
+      <div style="display:flex;gap:14px;align-items:center;margin:6px 0 12px">
+        <img id="iconPreview" src="${esc(storeIcon(a.icon_url||''))}" alt="" style="width:72px;height:72px;border-radius:18px;object-fit:cover;background:#eef2fb">
+        <div>
+          <label class="btn" style="cursor:pointer">Choose photo<input id="iconFile" type="file" accept="image/png,image/jpeg,image/webp" hidden></label>
+          <p class="muted small" style="margin:6px 0 0">Square photo, PNG/JPG/WebP, max 2 MB.</p>
+          <p class="msg" id="iconMsg"></p>
+        </div>
+      </div>
+      <input type="hidden" name="icon_url" id="iconUrl" value="${esc(a.icon_url||'')}">
       <div class="two">
         <label>Data usage<input name="data_usage" value="${esc(a.data_usage||'')}" placeholder="e.g. Works offline"></label>
         <label>Runs on weak phones?<select name="works_on_low_end">
@@ -162,6 +171,26 @@ function editApp(id){
       </div>
       <p class="msg" id="editMsg"></p>
     </form></div>`;
+  document.getElementById('iconFile').onchange = async e=>{
+    const file = e.target.files[0]; if(!file) return;
+    const msg = document.getElementById('iconMsg');
+    if(file.size > 2*1024*1024){ msg.textContent = 'Photo is bigger than 2 MB.'; return; }
+    document.getElementById('iconPreview').src = URL.createObjectURL(file);
+    msg.textContent = 'Uploading…';
+    try{
+      const ext = (file.name.split('.').pop()||'png').toLowerCase();
+      const path = session.user.id + '/' + a.slug + '-' + Date.now() + '.' + ext;
+      const r = await fetch(CFG.supabaseUrl + '/storage/v1/object/app-icons/' + path, {
+        method:'POST',
+        headers:{ apikey: CFG.supabasePublishableKey, Authorization:'Bearer '+session.access_token,
+                  'Content-Type': file.type, 'x-upsert':'true' },
+        body: file });
+      if(!r.ok) throw new Error('Upload failed. Try again.');
+      document.getElementById('iconUrl').value =
+        CFG.supabaseUrl + '/storage/v1/object/public/app-icons/' + path;
+      msg.textContent = 'Icon uploaded. Press Save changes.';
+    }catch(err){ msg.textContent = err.message; }
+  };
   document.getElementById('editForm').onsubmit = async e=>{
     e.preventDefault();
     const f = new FormData(e.target);
