@@ -135,6 +135,11 @@ function editApp(id){
         <label>Category<select name="category_id">${categories.map(c=>`<option value="${c.id}" ${a.category_id===c.id?'selected':''}>${esc(c.name)}</option>`).join('')}</select></label>
         <label>Status<select name="status">${['coming_soon','planned','approved'].map(st=>`<option value="${st}" ${a.status===st?'selected':''}>${{coming_soon:'Coming Soon',planned:'Planned',approved:'Available'}[st]}</option>`).join('')}</select></label>
       </div>
+      <div class="two">
+        <label>Developer email<input name="developer_email" type="email" value="${esc(a.developer_email||'')}" placeholder="developer@example.com"></label>
+        <label>Developer website<input name="developer_website" value="${esc(a.developer_website||'')}" placeholder="https://…"></label>
+      </div>
+      <label>About the developer<textarea name="developer_about" rows="2" placeholder="Who made this app, in one or two honest lines">${esc(a.developer_about||'')}</textarea></label>
       <label>Short description<input name="short_description" value="${esc(a.short_description||'')}" placeholder="One honest line"></label>
       <label>Full description<textarea name="description" rows="4">${esc(a.description||'')}</textarea></label>
       <div class="two">
@@ -155,6 +160,16 @@ function editApp(id){
         </div>
       </div>
       <input type="hidden" name="icon_url" id="iconUrl" value="${esc(a.icon_url||'')}">
+      <label>App file (APK)</label>
+      <div style="display:flex;gap:14px;align-items:center;margin:6px 0 12px;flex-wrap:wrap">
+        <label class="btn" style="cursor:pointer">Choose APK<input id="apkFile" type="file" accept=".apk,application/vnd.android.package-archive" hidden></label>
+        <div>
+          <p class="muted small" style="margin:0">Max 50 MB. Upload, then set Status to Available and Save — the store Install button will download this file.</p>
+          <p class="msg" id="apkMsg">${a.apk_url?'An APK is already uploaded. Choosing a new one replaces it.':''}</p>
+        </div>
+      </div>
+      <input type="hidden" name="apk_url" id="apkUrl" value="${esc(a.apk_url||'')}">
+      <input type="hidden" name="apk_hash" id="apkHash" value="${esc(a.apk_hash||'')}">
       <div class="two">
         <label>Data usage<input name="data_usage" value="${esc(a.data_usage||'')}" placeholder="e.g. Works offline"></label>
         <label>Runs on weak phones?<select name="works_on_low_end">
@@ -200,6 +215,36 @@ function editApp(id){
       msg.textContent = 'Icon uploaded. Press Save changes.';
     }catch(err){ msg.textContent = err.message; }
   };
+  document.getElementById('apkFile').onchange = async e=>{
+    const file = e.target.files[0]; if(!file) return;
+    const msg = document.getElementById('apkMsg');
+    if(file.size > 50*1024*1024){ msg.textContent = 'APK is bigger than 50 MB.'; return; }
+    msg.textContent = 'Uploading APK… keep this page open.';
+    try{
+      const buf = await file.arrayBuffer();
+      const digest = await crypto.subtle.digest('SHA-256', buf);
+      const hash = Array.from(new Uint8Array(digest)).map(b=>b.toString(16).padStart(2,'0')).join('');
+      const path = session.user.id + '/' + a.slug + '-' + Date.now() + '.apk';
+      const r = await fetch(CFG.supabaseUrl + '/storage/v1/object/app-apks/' + path, {
+        method:'POST',
+        headers:{ apikey: CFG.supabasePublishableKey, Authorization:'Bearer '+session.access_token,
+                  'Content-Type':'application/vnd.android.package-archive', 'x-upsert':'true' },
+        body: file });
+      if(!r.ok) throw new Error('Upload failed. Try again.');
+      const oldUrl = document.getElementById('apkUrl').value;
+      document.getElementById('apkUrl').value =
+        CFG.supabaseUrl + '/storage/v1/object/public/app-apks/' + path;
+      document.getElementById('apkHash').value = hash;
+      const marker = '/storage/v1/object/public/app-apks/';
+      if(oldUrl && oldUrl.includes(marker)){
+        fetch(CFG.supabaseUrl + '/storage/v1/object/app-apks/' + oldUrl.split(marker)[1], {
+          method:'DELETE',
+          headers:{ apikey: CFG.supabasePublishableKey, Authorization:'Bearer '+session.access_token }
+        }).catch(()=>{});
+      }
+      msg.textContent = 'APK uploaded. Set Status to Available and press Save changes.';
+    }catch(err){ msg.textContent = err.message; }
+  };
   document.getElementById('editForm').onsubmit = async e=>{
     e.preventDefault();
     const f = new FormData(e.target);
@@ -219,7 +264,12 @@ function editApp(id){
       data_usage: f.get('data_usage').trim() || null,
       works_on_low_end: f.get('works_on_low_end') === '' ? null : f.get('works_on_low_end') === 'true',
       permissions_info: f.get('permissions_info').trim() || null,
-      whats_new: f.get('whats_new').trim() || null
+      whats_new: f.get('whats_new').trim() || null,
+      developer_email: f.get('developer_email').trim() || null,
+      developer_website: f.get('developer_website').trim() || null,
+      developer_about: f.get('developer_about').trim() || null,
+      apk_url: f.get('apk_url').trim() || null,
+      apk_hash: f.get('apk_hash').trim() || null
     };
     try{
       await api('/rest/v1/apps?id=eq.'+id, { method:'PATCH', headers:{Prefer:'return=minimal'}, body: JSON.stringify(body) });
@@ -255,6 +305,11 @@ function renderAddApp(){
         <label>Category<select name="category_id">${categories.map(c=>`<option value="${c.id}">${esc(c.name)}</option>`).join('')}</select></label>
         <label>Status<select name="status"><option value="coming_soon">Coming Soon</option><option value="planned">Planned</option><option value="approved">Available</option></select></label>
       </div>
+      <div class="two">
+        <label>Developer email<input name="developer_email" type="email" value="${esc(a.developer_email||'')}" placeholder="developer@example.com"></label>
+        <label>Developer website<input name="developer_website" value="${esc(a.developer_website||'')}" placeholder="https://…"></label>
+      </div>
+      <label>About the developer<textarea name="developer_about" rows="2" placeholder="Who made this app, in one or two honest lines">${esc(a.developer_about||'')}</textarea></label>
       <label>Short description<input name="short_description" placeholder="One honest line about the app"></label>
       <label>Full description<textarea name="full_description" rows="4" placeholder="What the app does, in plain words"></textarea></label>
       <div class="two">
