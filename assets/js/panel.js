@@ -169,6 +169,12 @@ function editApp(id){
         </div>
       </div>
       <input type="hidden" name="apk_url" id="apkUrl" value="${esc(a.apk_url||'')}">
+      <label>Preview photos</label>
+      <div id="shotsRow" style="display:flex;gap:10px;flex-wrap:wrap;margin:6px 0"></div>
+      <label class="btn" style="cursor:pointer">Add photos<input id="shotFiles" type="file" accept="image/png,image/jpeg,image/webp" multiple hidden></label>
+      <p class="muted small">Up to 8 photos. They show on the app page in the store.</p>
+      <p class="msg" id="shotMsg"></p>
+      <input type="hidden" name="screenshots" id="shotsVal" value='${esc(JSON.stringify(a.screenshots||[]))}'>
       <input type="hidden" name="apk_hash" id="apkHash" value="${esc(a.apk_hash||'')}">
       <div class="two">
         <label>Data usage<input name="data_usage" value="${esc(a.data_usage||'')}" placeholder="e.g. Works offline"></label>
@@ -259,6 +265,31 @@ function editApp(id){
       msg.textContent = 'APK uploaded. Press Save changes.';
     }catch(err){ msg.textContent = err.message; bar.style.display='none'; }
   };
+  const shots = JSON.parse(document.getElementById('shotsVal').value || '[]');
+  const drawShots = ()=>{
+    document.getElementById('shotsRow').innerHTML = shots.map((u,i)=>
+      `<span style="position:relative;display:inline-block"><img src="${esc(u)}" style="width:64px;height:114px;object-fit:cover;border-radius:10px;background:#eef2fb"><button type="button" data-shot="${i}" style="position:absolute;top:-6px;right:-6px;width:22px;height:22px;border-radius:50%;border:0;background:#e5484d;color:#fff;cursor:pointer">×</button></span>`).join('');
+    document.querySelectorAll('[data-shot]').forEach(b=>b.onclick=()=>{ shots.splice(+b.dataset.shot,1); syncShots(); });
+  };
+  const syncShots = ()=>{ document.getElementById('shotsVal').value = JSON.stringify(shots); drawShots(); };
+  drawShots();
+  document.getElementById('shotFiles').onchange = async e=>{
+    const msg = document.getElementById('shotMsg');
+    for(const file of e.target.files){
+      if(shots.length >= 8){ msg.textContent = 'Maximum 8 photos.'; break; }
+      if(file.size > 5*1024*1024){ msg.textContent = 'A photo is over 5 MB, skipped.'; continue; }
+      msg.textContent = 'Uploading photo…';
+      const ext = (file.name.split('.').pop()||'jpg').toLowerCase();
+      const path = session.user.id + '/' + a.slug + '-shot-' + Date.now() + '-' + Math.floor(Math.random()*9999) + '.' + ext;
+      const r = await fetch(CFG.supabaseUrl + '/storage/v1/object/app-screenshots/' + path, {
+        method:'POST',
+        headers:{ apikey: CFG.publishableKey, Authorization:'Bearer '+session.access_token, 'Content-Type': file.type },
+        body: file });
+      if(r.ok){ shots.push(CFG.supabaseUrl + '/storage/v1/object/public/app-screenshots/' + path); syncShots(); }
+      else msg.textContent = 'A photo failed to upload.';
+    }
+    if(shots.length) msg.textContent = shots.length + ' photo(s) ready. Press Save changes.';
+  };
   document.getElementById('editForm').onsubmit = async e=>{
     e.preventDefault();
     const f = new FormData(e.target);
@@ -283,7 +314,8 @@ function editApp(id){
       developer_website: f.get('developer_website').trim() || null,
       developer_about: f.get('developer_about').trim() || null,
       apk_url: f.get('apk_url').trim() || null,
-      apk_hash: f.get('apk_hash').trim() || null
+      apk_hash: f.get('apk_hash').trim() || null,
+      screenshots: JSON.parse(f.get('screenshots') || '[]')
     };
     try{
       await api('/rest/v1/apps?id=eq.'+id, { method:'PATCH', headers:{Prefer:'return=minimal'}, body: JSON.stringify(body) });
