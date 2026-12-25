@@ -165,7 +165,7 @@ function editApp(id){
         <label class="btn" style="cursor:pointer">Choose APK<input id="apkFile" type="file" accept=".apk,application/vnd.android.package-archive" hidden></label>
         <div>
           <p class="muted small" style="margin:0">Upload, then set Status to Available and Save — the store Install button will download this file.</p>
-          <p class="msg" id="apkMsg">${a.apk_url?'An APK is already uploaded. Choosing a new one replaces it.':''}</p>
+          <div id="apkBar" style="display:none;height:10px;background:#e6ebf5;border-radius:99px;overflow:hidden;margin:8px 0"><div id="apkFill" style="height:100%;width:0;background:linear-gradient(90deg,#2b7de0,#f59e0b);border-radius:99px;transition:width .3s"></div></div><p class="msg" id="apkMsg">${a.apk_url?'An APK is already uploaded. Choosing a new one replaces it.':''}</p>
         </div>
       </div>
       <input type="hidden" name="apk_url" id="apkUrl" value="${esc(a.apk_url||'')}">
@@ -218,25 +218,46 @@ function editApp(id){
   document.getElementById('apkFile').onchange = async e=>{
     const file = e.target.files[0]; if(!file) return;
     const msg = document.getElementById('apkMsg');
-    if(file.size > 500*1024*1024){ msg.textContent = 'APK is too big.'; return; }
-    msg.textContent = 'Uploading APK… keep this page open.';
+    const bar = document.getElementById('apkBar');
+    const fill = document.getElementById('apkFill');
+    msg.textContent = 'Preparing upload…';
+    bar.style.display = 'block'; fill.style.width = '0%';
     try{
       const buf = await file.arrayBuffer();
       const digest = await crypto.subtle.digest('SHA-256', buf);
       const hash = Array.from(new Uint8Array(digest)).map(b=>b.toString(16).padStart(2,'0')).join('');
-      const fileName = a.slug + '-' + Date.now() + '.apk';
-      const r = await fetch(CFG.supabaseUrl + '/functions/v1/indus-apk?action=upload', {
-        method:'POST',
-        headers:{ Authorization:'Bearer '+session.access_token, 'x-file-name': fileName,
-                  'Content-Type':'application/vnd.android.package-archive' },
-        body: file });
+      const sha1d = await crypto.subtle.digest('SHA-1', buf);
+      const sha1 = Array.from(new Uint8Array(sha1d)).map(b=>b.toString(16).padStart(2,'0')).join('');
+      const r = await fetch(CFG.supabaseUrl + '/functions/v1/indus-apk?action=upload-url', {
+        headers:{ Authorization:'Bearer '+session.access_token } });
       const rj = await r.json().catch(()=>({}));
       if(!r.ok || !rj.ok) throw new Error('Upload failed. Try again.');
+      const fileName = a.slug + '-' + Date.now() + '.apk';
+      const totalMB = (file.size/1048576).toFixed(1);
+      await new Promise((resolve,reject)=>{
+        const xhr = new XMLHttpRequest();
+        xhr.open('POST', rj.uploadUrl);
+        xhr.setRequestHeader('Authorization', rj.token);
+        xhr.setRequestHeader('X-Bz-File-Name', encodeURIComponent(fileName));
+        xhr.setRequestHeader('Content-Type', 'application/vnd.android.package-archive');
+        xhr.setRequestHeader('X-Bz-Content-Sha1', sha1);
+        xhr.upload.onprogress = ev=>{
+          if(ev.lengthComputable){
+            const pct = Math.round(ev.loaded/ev.total*100);
+            fill.style.width = pct + '%';
+            msg.textContent = 'Uploading… ' + pct + '%  (' + (ev.loaded/1048576).toFixed(1) + ' MB of ' + totalMB + ' MB)';
+          }
+        };
+        xhr.onload = ()=> (xhr.status>=200 && xhr.status<300) ? resolve() : reject(new Error('Upload failed. Try again.'));
+        xhr.onerror = ()=> reject(new Error('Upload failed. Check your internet and try again.'));
+        xhr.send(file);
+      });
+      fill.style.width = '100%';
       document.getElementById('apkUrl').value =
-        CFG.supabaseUrl + '/functions/v1/indus-apk?action=download&file=' + encodeURIComponent(rj.fileName);
+        CFG.supabaseUrl + '/functions/v1/indus-apk?action=download&file=' + encodeURIComponent(fileName);
       document.getElementById('apkHash').value = hash;
-      msg.textContent = 'APK uploaded. Set Status to Available and press Save changes.';
-    }catch(err){ msg.textContent = err.message; }
+      msg.textContent = 'APK uploaded. Press Save changes.';
+    }catch(err){ msg.textContent = err.message; bar.style.display='none'; }
   };
   document.getElementById('editForm').onsubmit = async e=>{
     e.preventDefault();
