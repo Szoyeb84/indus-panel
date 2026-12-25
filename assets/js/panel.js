@@ -164,7 +164,7 @@ function editApp(id){
       <div style="display:flex;gap:14px;align-items:center;margin:6px 0 12px;flex-wrap:wrap">
         <label class="btn" style="cursor:pointer">Choose APK<input id="apkFile" type="file" accept=".apk,application/vnd.android.package-archive" hidden></label>
         <div>
-          <p class="muted small" style="margin:0">Max 50 MB. Upload, then set Status to Available and Save — the store Install button will download this file.</p>
+          <p class="muted small" style="margin:0">Upload, then set Status to Available and Save — the store Install button will download this file.</p>
           <p class="msg" id="apkMsg">${a.apk_url?'An APK is already uploaded. Choosing a new one replaces it.':''}</p>
         </div>
       </div>
@@ -218,30 +218,23 @@ function editApp(id){
   document.getElementById('apkFile').onchange = async e=>{
     const file = e.target.files[0]; if(!file) return;
     const msg = document.getElementById('apkMsg');
-    if(file.size > 50*1024*1024){ msg.textContent = 'APK is bigger than 50 MB.'; return; }
+    if(file.size > 500*1024*1024){ msg.textContent = 'APK is too big.'; return; }
     msg.textContent = 'Uploading APK… keep this page open.';
     try{
       const buf = await file.arrayBuffer();
       const digest = await crypto.subtle.digest('SHA-256', buf);
       const hash = Array.from(new Uint8Array(digest)).map(b=>b.toString(16).padStart(2,'0')).join('');
-      const path = session.user.id + '/' + a.slug + '-' + Date.now() + '.apk';
-      const r = await fetch(CFG.supabaseUrl + '/storage/v1/object/app-apks/' + path, {
+      const fileName = a.slug + '-' + Date.now() + '.apk';
+      const r = await fetch(CFG.supabaseUrl + '/functions/v1/indus-apk?action=upload', {
         method:'POST',
-        headers:{ apikey: CFG.supabasePublishableKey, Authorization:'Bearer '+session.access_token,
-                  'Content-Type':'application/vnd.android.package-archive', 'x-upsert':'true' },
+        headers:{ Authorization:'Bearer '+session.access_token, 'x-file-name': fileName,
+                  'Content-Type':'application/vnd.android.package-archive' },
         body: file });
-      if(!r.ok) throw new Error('Upload failed. Try again.');
-      const oldUrl = document.getElementById('apkUrl').value;
+      const rj = await r.json().catch(()=>({}));
+      if(!r.ok || !rj.ok) throw new Error('Upload failed. Try again.');
       document.getElementById('apkUrl').value =
-        CFG.supabaseUrl + '/storage/v1/object/public/app-apks/' + path;
+        CFG.supabaseUrl + '/functions/v1/indus-apk?action=download&file=' + encodeURIComponent(rj.fileName);
       document.getElementById('apkHash').value = hash;
-      const marker = '/storage/v1/object/public/app-apks/';
-      if(oldUrl && oldUrl.includes(marker)){
-        fetch(CFG.supabaseUrl + '/storage/v1/object/app-apks/' + oldUrl.split(marker)[1], {
-          method:'DELETE',
-          headers:{ apikey: CFG.supabasePublishableKey, Authorization:'Bearer '+session.access_token }
-        }).catch(()=>{});
-      }
       msg.textContent = 'APK uploaded. Set Status to Available and press Save changes.';
     }catch(err){ msg.textContent = err.message; }
   };
