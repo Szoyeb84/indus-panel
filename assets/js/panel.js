@@ -318,9 +318,22 @@ function editApp(id){
       screenshots: JSON.parse(f.get('screenshots') || '[]')
     };
     try{
+      const oldApkUrl = a.apk_url || '';
       await api('/rest/v1/apps?id=eq.'+id, { method:'PATCH', headers:{Prefer:'return=minimal'}, body: JSON.stringify(body) });
+      let cleanupNote = '';
+      if(oldApkUrl && body.apk_url !== oldApkUrl){
+        const m = oldApkUrl.match(/[?&]file=([^&]+)/);
+        if(m){
+          try{
+            const dr = await fetch(CFG.supabaseUrl + '/functions/v1/indus-apk?action=delete-old&file=' + m[1],
+              { headers:{ Authorization:'Bearer '+session.access_token } });
+            const dj = await dr.json().catch(()=>({}));
+            if(dj.ok && dj.deleted) cleanupNote = ' Old APK removed from storage.';
+          }catch(e){}
+        }
+      }
       await loadBase();
-      msg.textContent = 'Saved. The store now shows the new details.';
+      msg.textContent = 'Saved. The store now shows the new details.' + cleanupNote;
     }catch(err){ msg.textContent = err.message; }
   };
 }
