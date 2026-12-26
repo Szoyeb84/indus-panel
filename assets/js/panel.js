@@ -95,6 +95,65 @@ async function renderDashboard(){
   }catch(e){ view.innerHTML = '<h2>Dashboard</h2><p class="state">'+esc(e.message)+'</p>'; }
 }
 
+// Extract launcher icon from an APK (zip) ArrayBuffer. Returns {blob, ext} or null.
+async function extractApkIcon(buf){
+  const dv = new DataView(buf);
+  const bytes = new Uint8Array(buf);
+  // Find End Of Central Directory
+  let eocd = -1;
+  for(let i = bytes.length - 22; i >= Math.max(0, bytes.length - 65557); i--){
+    if(dv.getUint32(i, true) === 0x06054b50){ eocd = i; break; }
+  }
+  if(eocd < 0) return null;
+  const count = dv.getUint16(eocd + 10, true);
+  let off = dv.getUint32(eocd + 16, true);
+  const entries = [];
+  const dec = new TextDecoder();
+  for(let n = 0; n < count && off + 46 <= bytes.length; n++){
+    if(dv.getUint32(off, true) !== 0x02014b50) break;
+    const method = dv.getUint16(off + 10, true);
+    const compSize = dv.getUint32(off + 20, true);
+    const nameLen = dv.getUint16(off + 28, true);
+    const extraLen = dv.getUint16(off + 30, true);
+    const commentLen = dv.getUint16(off + 32, true);
+    const localOff = dv.getUint32(off + 42, true);
+    const name = dec.decode(bytes.subarray(off + 46, off + 46 + nameLen));
+    entries.push({ name, method, compSize, localOff });
+    off += 46 + nameLen + extraLen + commentLen;
+  }
+  const densityScore = name =>
+    name.includes('xxxhdpi') ? 5 : name.includes('xxhdpi') ? 4 :
+    name.includes('xhdpi') ? 3 : name.includes('hdpi') ? 2 : name.includes('mdpi') ? 1 : 0;
+  const candidates = entries.filter(e =>
+    /\.(png|webp)$/i.test(e.name) &&
+    /(ic_launcher|app_icon|icon)/i.test(e.name) &&
+    !/notification|status|badge|shortcut/i.test(e.name)
+  ).map(e => ({ e, score:
+      densityScore(e.name) * 10 +
+      (/ic_launcher\.(png|webp)$/i.test(e.name) ? 6 : 0) +
+      (/mipmap/i.test(e.name) ? 3 : 0) +
+      (/foreground/i.test(e.name) ? 1 : 0) -
+      (/round/i.test(e.name) ? 2 : 0)
+  })).sort((a,b)=>b.score-a.score);
+  if(!candidates.length) return null;
+  const { e } = candidates[0];
+  // Local header
+  const lo = e.localOff;
+  if(dv.getUint32(lo, true) !== 0x04034b50) return null;
+  const lNameLen = dv.getUint16(lo + 26, true);
+  const lExtraLen = dv.getUint16(lo + 28, true);
+  const dataStart = lo + 30 + lNameLen + lExtraLen;
+  const comp = bytes.subarray(dataStart, dataStart + e.compSize);
+  let raw;
+  if(e.method === 0) raw = comp;
+  else if(e.method === 8){
+    const stream = new Blob([comp]).stream().pipeThrough(new DecompressionStream('deflate-raw'));
+    raw = new Uint8Array(await new Response(stream).arrayBuffer());
+  } else return null;
+  const ext = e.name.split('.').pop().toLowerCase();
+  return { blob: new Blob([raw], { type: ext === 'webp' ? 'image/webp' : 'image/png' }), ext };
+}
+
 function renderApps(){
   view.innerHTML = `<h2>Apps</h2><p class="sub">Every app on the store. Spotlight banners appear at the top of the store.</p>
     <div class="panel"><table>
@@ -263,6 +322,33 @@ function editApp(id){
         CFG.supabaseUrl + '/functions/v1/indus-apk?action=download&file=' + encodeURIComponent(fileName);
       document.getElementById('apkHash').value = hash;
       msg.textContent = 'APK uploaded. Press Save changes.';
+      // Auto-icon: pull the launcher icon out of the APK he just uploaded
+      try{
+        const icon = await extractApkIcon(buf);
+        if(icon){
+          const ipath = session.user.id + '/' + a.slug + '-' + Date.now() + '.' + icon.ext;
+          const ir = await fetch(CFG.supabaseUrl + '/storage/v1/object/app-icons/' + ipath, {
+            method:'POST',
+            headers:{ apikey: CFG.supabasePublishableKey, Authorization:'Bearer '+session.access_token,
+                      'Content-Type': icon.blob.type, 'x-upsert':'true' },
+            body: icon.blob });
+          if(ir.ok){
+            const oldIconUrl = document.getElementById('iconUrl').value;
+            const newIconUrl = CFG.supabaseUrl + '/storage/v1/object/public/app-icons/' + ipath;
+            document.getElementById('iconUrl').value = newIconUrl;
+            const prev = document.getElementById('iconPreview');
+            if(prev) prev.src = newIconUrl;
+            const marker = '/storage/v1/object/public/app-icons/';
+            if(oldIconUrl && oldIconUrl.includes(marker)){
+              fetch(CFG.supabaseUrl + '/storage/v1/object/app-icons/' + oldIconUrl.split(marker)[1], {
+                method:'DELETE',
+                headers:{ apikey: CFG.supabasePublishableKey, Authorization:'Bearer '+session.access_token }
+              }).catch(()=>{});
+            }
+            msg.textContent = 'APK uploaded and its icon was added automatically. Press Save changes.';
+          }
+        }
+      }catch(e){ /* icon is a bonus; APK upload already succeeded */ }
     }catch(err){ msg.textContent = err.message; bar.style.display='none'; }
   };
   const shots = JSON.parse(document.getElementById('shotsVal').value || '[]');
