@@ -154,8 +154,114 @@ async function extractApkIcon(buf){
   return { blob: new Blob([raw], { type: ext === 'webp' ? 'image/webp' : 'image/png' }), ext };
 }
 
+// ---- Bulk APK upload: many files at once, matched to apps by file name ----
+const normName = s => String(s||'').toLowerCase().replace(/\.apk$/,'').replace(/[^a-z0-9]/g,'');
+function matchAppForFile(fileName){
+  const f = normName(fileName);
+  let best = null, bestScore = 0;
+  for(const a of apps){
+    const slug = normName(a.slug), name = normName(a.name);
+    let score = 0;
+    if(f === slug || f === name) score = 100;
+    else if(f.startsWith(slug) || f.startsWith(name)) score = 80;
+    else if(slug.length >= 4 && f.includes(slug)) score = 60;
+    else if(name.length >= 4 && f.includes(name)) score = 50;
+    if(score > bestScore){ bestScore = score; best = a; }
+  }
+  return bestScore >= 50 ? best : null;
+}
+async function bulkUploadApks(fileList){
+  const box = document.getElementById('bulkList');
+  const files = [...fileList];
+  box.innerHTML = files.map((f,i)=>{
+    const a = matchAppForFile(f.name);
+    return `<p id="bulk-${i}" style="padding:8px 0;border-bottom:1px solid var(--line)">
+      <strong>${esc(f.name)}</strong> <span class="muted small">(${(f.size/1048576).toFixed(1)} MB)</span><br>
+      <span class="muted small">${a ? '→ ' + esc(a.name) + ' · waiting…' : 'No matching app. Rename the file like the app name, e.g. bgmi.apk'}</span></p>`;
+  }).join('');
+  let done = 0;
+  for(let i = 0; i < files.length; i++){
+    const file = files[i];
+    const a = matchAppForFile(file.name);
+    const row = document.getElementById('bulk-' + i);
+    const setStatus = t => { row.querySelector('span.muted').textContent = t; };
+    if(!a) continue;
+    try{
+      setStatus('→ ' + a.name + ' · preparing…');
+      const buf = await file.arrayBuffer();
+      const hashBuf = await crypto.subtle.digest('SHA-256', buf);
+      const hash = Array.from(new Uint8Array(hashBuf)).map(b=>b.toString(16).padStart(2,'0')).join('');
+      const sha1Buf = await crypto.subtle.digest('SHA-1', buf);
+      const sha1 = Array.from(new Uint8Array(sha1Buf)).map(b=>b.toString(16).padStart(2,'0')).join('');
+      const r = await fetch(CFG.supabaseUrl + '/functions/v1/indus-apk?action=upload-url',
+        { headers:{ Authorization:'Bearer '+session.access_token } });
+      const rj = await r.json().catch(()=>({}));
+      if(!r.ok || !rj.ok) throw new Error('upload could not start');
+      const fileName = a.slug + '-' + Date.now() + '.apk';
+      await new Promise((resolve,reject)=>{
+        const xhr = new XMLHttpRequest();
+        xhr.open('POST', rj.uploadUrl);
+        xhr.setRequestHeader('Authorization', rj.token);
+        xhr.setRequestHeader('X-Bz-File-Name', encodeURIComponent(fileName));
+        xhr.setRequestHeader('Content-Type', 'application/vnd.android.package-archive');
+        xhr.setRequestHeader('X-Bz-Content-Sha1', sha1);
+        xhr.upload.onprogress = ev=>{
+          if(ev.lengthComputable)
+            setStatus('→ ' + a.name + ' · uploading ' + Math.round(ev.loaded/ev.total*100) + '%');
+        };
+        xhr.onload = ()=> (xhr.status>=200 && xhr.status<300) ? resolve() : reject(new Error('upload failed'));
+        xhr.onerror = ()=> reject(new Error('internet problem'));
+        xhr.send(file);
+      });
+      const body = {
+        apk_url: CFG.supabaseUrl + '/functions/v1/indus-apk?action=download&file=' + encodeURIComponent(fileName),
+        apk_hash: hash,
+        size_mb: Math.round(file.size/104857.6)/10,
+        status: 'approved'
+      };
+      // Icon straight out of the APK
+      try{
+        const icon = await extractApkIcon(buf);
+        if(icon){
+          const ipath = session.user.id + '/' + a.slug + '-' + Date.now() + '.' + icon.ext;
+          const ir = await fetch(CFG.supabaseUrl + '/storage/v1/object/app-icons/' + ipath, {
+            method:'POST',
+            headers:{ apikey: CFG.supabasePublishableKey, Authorization:'Bearer '+session.access_token,
+                      'Content-Type': icon.blob.type, 'x-upsert':'true' },
+            body: icon.blob });
+          if(ir.ok) body.icon_url = CFG.supabaseUrl + '/storage/v1/object/public/app-icons/' + ipath;
+        }
+      }catch(e){}
+      const oldApkUrl = a.apk_url || '';
+      await api('/rest/v1/apps?id=eq.'+a.id, { method:'PATCH', headers:{Prefer:'return=minimal'}, body: JSON.stringify(body) });
+      if(oldApkUrl && oldApkUrl !== body.apk_url){
+        const m = oldApkUrl.match(/[?&]file=([^&]+)/);
+        if(m) fetch(CFG.supabaseUrl + '/functions/v1/indus-apk?action=delete-old&file=' + m[1],
+          { headers:{ Authorization:'Bearer '+session.access_token } }).catch(()=>{});
+      }
+      Object.assign(a, body);
+      done++;
+      setStatus('→ ' + a.name + ' · done ✓ now Available on the store' + (body.icon_url ? ' · icon added' : ''));
+    }catch(err){
+      setStatus('→ ' + a.name + ' · failed (' + err.message + '). Select it again to retry.');
+    }
+  }
+  const summary = document.createElement('p');
+  summary.style.cssText = 'padding:12px 0;font-weight:600';
+  summary.textContent = 'Finished: ' + done + ' of ' + files.length + ' APKs uploaded.';
+  box.appendChild(summary);
+  await loadBase();
+}
+
 function renderApps(){
   view.innerHTML = `<h2>Apps</h2><p class="sub">Every app on the store. Spotlight banners appear at the top of the store.</p>
+    ${isAdmin() ? `<div class="panel"><h3 style="margin-bottom:6px">Bulk APK upload</h3>
+      <p class="muted small" style="margin-bottom:12px">Select many APK files at once. Each file is matched to its app by file name
+      (like <strong>bgmi.apk</strong> or <strong>spotify.apk</strong>), uploaded one by one, its icon is added automatically,
+      and the app becomes Available. Keep this page open while uploading.</p>
+      <label class="btn primary" style="cursor:pointer;display:inline-block">Choose APK files
+        <input id="bulkApkFiles" type="file" accept=".apk,application/vnd.android.package-archive" multiple hidden></label>
+      <div id="bulkList" style="margin-top:10px"></div></div>` : ''}
     <div class="panel"><table>
       <tr><th>App</th><th>Category</th><th>Status</th><th>Spotlight</th>${isAdmin()?'<th>Actions</th>':''}</tr>
       ${apps.map(a=>`<tr>
@@ -173,6 +279,8 @@ function renderApps(){
         </div></td>` : ''}
       </tr>`).join('')}
     </table></div>`;
+  const bulkInput = document.getElementById('bulkApkFiles');
+  if(bulkInput) bulkInput.onchange = e=>{ if(e.target.files.length) bulkUploadApks(e.target.files); };
 }
 
 function storeIcon(url){
