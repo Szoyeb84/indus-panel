@@ -126,32 +126,46 @@ async function extractApkIcon(buf){
     name.includes('xhdpi') ? 3 : name.includes('hdpi') ? 2 : name.includes('mdpi') ? 1 : 0;
   const candidates = entries.filter(e =>
     /\.(png|webp)$/i.test(e.name) &&
-    /(ic_launcher|app_icon|icon)/i.test(e.name) &&
-    !/notification|status|badge|shortcut/i.test(e.name)
+    e.name.toLowerCase().startsWith('res/') &&
+    !/notification|status|badge|shortcut|foreground|background|monochrome/i.test(e.name)
   ).map(e => ({ e, score:
-      densityScore(e.name) * 10 +
-      (/ic_launcher\.(png|webp)$/i.test(e.name) ? 6 : 0) +
-      (/mipmap/i.test(e.name) ? 3 : 0) +
-      (/foreground/i.test(e.name) ? 1 : 0) -
+      densityScore(e.name) * 2 +
+      (/(ic_launcher|app_icon|icon|logo)/i.test(e.name) ? 20 : 0) +
+      (/mipmap/i.test(e.name) ? 3 : 0) -
       (/round/i.test(e.name) ? 2 : 0)
   })).sort((a,b)=>b.score-a.score);
-  if(!candidates.length) return null;
-  const { e } = candidates[0];
-  // Local header
-  const lo = e.localOff;
-  if(dv.getUint32(lo, true) !== 0x04034b50) return null;
-  const lNameLen = dv.getUint16(lo + 26, true);
-  const lExtraLen = dv.getUint16(lo + 28, true);
-  const dataStart = lo + 30 + lNameLen + lExtraLen;
-  const comp = bytes.subarray(dataStart, dataStart + e.compSize);
-  let raw;
-  if(e.method === 0) raw = comp;
-  else if(e.method === 8){
-    const stream = new Blob([comp]).stream().pipeThrough(new DecompressionStream('deflate-raw'));
-    raw = new Uint8Array(await new Response(stream).arrayBuffer());
-  } else return null;
-  const ext = e.name.split('.').pop().toLowerCase();
-  return { blob: new Blob([raw], { type: ext === 'webp' ? 'image/webp' : 'image/png' }), ext };
+  const extractEntry = async e => {
+    const lo = e.localOff;
+    if(dv.getUint32(lo, true) !== 0x04034b50) return null;
+    const lNameLen = dv.getUint16(lo + 26, true);
+    const lExtraLen = dv.getUint16(lo + 28, true);
+    const dataStart = lo + 30 + lNameLen + lExtraLen;
+    const comp = bytes.subarray(dataStart, dataStart + e.compSize);
+    if(e.method === 0) return comp;
+    if(e.method === 8){
+      const stream = new Blob([comp]).stream().pipeThrough(new DecompressionStream('deflate-raw'));
+      return new Uint8Array(await new Response(stream).arrayBuffer());
+    }
+    return null;
+  };
+  // Judge by name first, then by shape: square and icon-sized, not a plain placeholder
+  const checked = [];
+  for(const c of candidates.slice(0, 60)){
+    const raw = await extractEntry(c.e).catch(()=>null);
+    if(!raw || raw.length < 1400) continue;
+    let w = 0, h = 0;
+    if(raw[0] === 0x89 && raw[1] === 0x50){
+      const dv2 = new DataView(raw.buffer, raw.byteOffset);
+      w = dv2.getUint32(16); h = dv2.getUint32(20);
+    }
+    const square = w > 0 && w === h && w >= 48 && w <= 512;
+    checked.push({ ...c, raw, square });
+  }
+  checked.sort((a,b)=> (b.score-a.score) || (Number(b.square)-Number(a.square)) || (b.raw.length-a.raw.length));
+  if(!checked.length) return null;
+  const best = checked[0];
+  const ext = best.e.name.split('.').pop().toLowerCase();
+  return { blob: new Blob([best.raw], { type: ext === 'webp' ? 'image/webp' : 'image/png' }), ext };
 }
 
 // ---- Bulk APK upload: many files at once, matched to apps by file name ----
