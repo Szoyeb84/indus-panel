@@ -9,7 +9,7 @@ const isAdmin = () => profile?.role === 'admin';
 const catName = id => (categories.find(c=>c.id===id)||{}).name || '—';
 const statusBadge = s => {
   const cls = {approved:'green', coming_soon:'blue', planned:'', in_review:'blue', checked_by_team:'blue', rejected:'red'}[s] || '';
-  const label = {approved:'Available', coming_soon:'Coming Soon', planned:'Planned', in_review:'In review', checked_by_team:'Checked by team', rejected:'Rejected', draft:'Draft', open:'Open', building:'Building', done:'Done'}[s] || s;
+  const label = {approved:'Available', permission_pending:'Permission pending', coming_soon:'Coming Soon', planned:'Planned', in_review:'In review', checked_by_team:'Checked by team', rejected:'Rejected', draft:'Draft', open:'Open', building:'Building', done:'Done'}[s] || s;
   return `<span class="badge ${cls}">${esc(label)}</span>`;
 };
 
@@ -90,7 +90,7 @@ async function renderDashboard(){
         ${activity.length ? activity.map(a=>`<p style="padding:9px 0;border-bottom:1px solid var(--line)">${a.icon} ${a.text} <span class="muted small">· ${ago(a.t)}</span></p>`).join('') : '<p class="state">Nothing yet.</p>'}
       </div>
       <div class="panel"><h3 style="margin-bottom:12px">Apps by status</h3>
-        ${['approved','coming_soon','planned'].map(s=>`<p style="padding:6px 0">${statusBadge(s)} &nbsp;${apps.filter(a=>a.status===s).length} apps</p>`).join('')}
+        ${['approved','permission_pending','coming_soon','planned'].map(s=>`<p style="padding:6px 0">${statusBadge(s)} &nbsp;${apps.filter(a=>a.status===s).length} apps</p>`).join('')}
       </div>`;
   }catch(e){ view.innerHTML = '<h2>Dashboard</h2><p class="state">'+esc(e.message)+'</p>'; }
 }
@@ -321,7 +321,7 @@ async function bulkUploadApks(fileList){
         apk_url: CFG.supabaseUrl + '/functions/v1/indus-apk?action=download&file=' + encodeURIComponent(fileName),
         apk_hash: hash,
         size_mb: Math.round(file.size/104857.6)/10,
-        status: 'approved'
+        status: (a.screenshots && a.screenshots.length) ? 'approved' : 'permission_pending'
       };
       // Icon straight out of the APK
       try{
@@ -379,7 +379,7 @@ function renderApps(){
           <button class="btn small" onclick="editApp('${a.id}')">Edit</button>
           <button class="btn small" onclick="toggleFeatured('${a.id}', ${!a.is_featured})">${a.is_featured?'Remove banner':'Add banner'}</button>
           <select style="width:auto;padding:7px 10px;border-radius:999px;font-size:13px" onchange="setAppStatus('${a.id}', this.value)">
-            ${['coming_soon','planned','approved'].map(s=>`<option value="${s}" ${a.status===s?'selected':''}>${{coming_soon:'Coming Soon',planned:'Planned',approved:'Available'}[s]}</option>`).join('')}
+            ${['coming_soon','planned','permission_pending','approved'].map(s=>`<option value="${s}" ${a.status===s?'selected':''}>${{coming_soon:'Coming Soon',planned:'Planned',permission_pending:'Permission pending',approved:'Available'}[s]}</option>`).join('')}
           </select>
         </div></td>` : ''}
       </tr>`).join('')}
@@ -405,7 +405,7 @@ function editApp(id){
       </div>
       <div class="two">
         <label>Category<select name="category_id">${categories.map(c=>`<option value="${c.id}" ${a.category_id===c.id?'selected':''}>${esc(c.name)}</option>`).join('')}</select></label>
-        <label>Status<select name="status">${['coming_soon','planned','approved'].map(st=>`<option value="${st}" ${a.status===st?'selected':''}>${{coming_soon:'Coming Soon',planned:'Planned',approved:'Available'}[st]}</option>`).join('')}</select></label>
+        <label>Status<select name="status">${['coming_soon','planned','permission_pending','approved'].map(st=>`<option value="${st}" ${a.status===st?'selected':''}>${{coming_soon:'Coming Soon',planned:'Planned',permission_pending:'Permission pending',approved:'Available'}[st]}</option>`).join('')}</select></label>
       </div>
       <div class="two">
         <label>Developer email<input name="developer_email" type="email" value="${esc(a.developer_email||'')}" placeholder="developer@example.com"></label>
@@ -618,6 +618,7 @@ function editApp(id){
       apk_hash: f.get('apk_hash').trim() || null,
       screenshots: JSON.parse(f.get('screenshots') || '[]')
     };
+    if(body.apk_url && body.screenshots.length && body.status === 'permission_pending') body.status = 'approved';
     try{
       const oldApkUrl = a.apk_url || '';
       await api('/rest/v1/apps?id=eq.'+id, { method:'PATCH', headers:{Prefer:'return=minimal'}, body: JSON.stringify(body) });
@@ -663,7 +664,7 @@ function renderAddApp(){
       </div>
       <div class="two">
         <label>Category<select name="category_id">${categories.map(c=>`<option value="${c.id}">${esc(c.name)}</option>`).join('')}</select></label>
-        <label>Status<select name="status"><option value="coming_soon">Coming Soon</option><option value="planned">Planned</option><option value="approved">Available</option></select></label>
+        <label>Status<select name="status"><option value="coming_soon">Coming Soon</option><option value="planned">Planned</option><option value="permission_pending">Permission pending</option><option value="approved">Available</option></select></label>
       </div>
       <div class="two">
         <label>Developer email<input name="developer_email" type="email" value="${esc(a.developer_email||'')}" placeholder="developer@example.com"></label>
