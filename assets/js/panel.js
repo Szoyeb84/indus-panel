@@ -170,6 +170,54 @@ function matchAppForFile(fileName){
   }
   return bestScore >= 50 ? best : null;
 }
+
+// Auto-listing: an APK with no matching app gets its listing created automatically
+function cleanAppName(fileName){
+  let n = fileName.replace(/\.apk$/i,'')
+    .replace(/[_-]+/g,' ')
+    .replace(/\bv?\d+(\.\d+)+\b/g,' ')
+    .replace(/\b(mod|premium|pro unlocked|latest|official)\b/gi,' ')
+    .replace(/\s+/g,' ').trim();
+  if(!n) n = 'New App';
+  return n.replace(/\b\w/g, c => c.toUpperCase());
+}
+function guessCategory(name){
+  const n = name.toLowerCase();
+  const rules = [
+    ['Games', /game|racing|surfer|temple|ludo|pool|chess|candy|shooter|battle|clash|run/],
+    ['Photo & Video', /photo|video|editor|camera|inshot|kinemaster|canva|lightroom|picsart|snapseed|vn/],
+    ['Communication', /chat|messenger|whatsapp|telegram|discord|snapchat|instagram|call|truecaller/],
+    ['Education', /learn|study|duolingo|khan|photomath|school|exam/],
+    ['Productivity', /notion|drive|zoom|word|doc|note|office|pdf|scan/],
+  ];
+  for(const [cat, re] of rules){
+    if(re.test(n)){
+      const c = categories.find(x=>x.name===cat);
+      if(c) return c.id;
+    }
+  }
+  const tools = categories.find(x=>x.name==='Tools');
+  return tools ? tools.id : (categories[0]||{}).id;
+}
+async function createListingForFile(fileName){
+  const name = cleanAppName(fileName);
+  const slug = name.toLowerCase().replace(/[^a-z0-9]+/g,'-').replace(/^-|-$/g,'') || 'app-' + Date.now();
+  const rows = await api('/rest/v1/apps', { method:'POST', headers:{Prefer:'return=representation'},
+    body: JSON.stringify({
+      slug, name,
+      developer_name: 'To be updated',
+      category_id: guessCategory(name),
+      short_description: name + ' — now available on INDUS APPS.',
+      description: name + ' is listed on INDUS APPS. Full details will be updated soon.',
+      status: 'coming_soon', source_type: 'hosted_apk',
+      data_usage: 'Details coming soon.',
+      permissions_info: 'Check permissions on first open.'
+    })});
+  const created = Array.isArray(rows) ? rows[0] : rows;
+  apps.push(created);
+  return created;
+}
+
 async function bulkUploadApks(fileList){
   const box = document.getElementById('bulkList');
   const files = [...fileList];
@@ -177,15 +225,23 @@ async function bulkUploadApks(fileList){
     const a = matchAppForFile(f.name);
     return `<p id="bulk-${i}" style="padding:8px 0;border-bottom:1px solid var(--line)">
       <strong>${esc(f.name)}</strong> <span class="muted small">(${(f.size/1048576).toFixed(1)} MB)</span><br>
-      <span class="muted small">${a ? '→ ' + esc(a.name) + ' · waiting…' : 'No matching app. Rename the file like the app name, e.g. bgmi.apk'}</span></p>`;
+      <span class="muted small">${a ? '→ ' + esc(a.name) + ' · waiting…' : 'New app — listing will be created automatically · waiting…'}</span></p>`;
   }).join('');
   let done = 0;
   for(let i = 0; i < files.length; i++){
     const file = files[i];
-    const a = matchAppForFile(file.name);
+    let a = matchAppForFile(file.name);
     const row = document.getElementById('bulk-' + i);
     const setStatus = t => { row.querySelector('span.muted').textContent = t; };
-    if(!a) continue;
+    if(!a){
+      try{
+        setStatus('Creating listing automatically…');
+        a = await createListingForFile(file.name);
+      }catch(err){
+        setStatus('Could not create listing (' + err.message + ').');
+        continue;
+      }
+    }
     try{
       setStatus('→ ' + a.name + ' · preparing…');
       const buf = await file.arrayBuffer();
@@ -256,7 +312,7 @@ async function bulkUploadApks(fileList){
 function renderApps(){
   view.innerHTML = `<h2>Apps</h2><p class="sub">Every app on the store. Spotlight banners appear at the top of the store.</p>
     ${isAdmin() ? `<div class="panel"><h3 style="margin-bottom:6px">Bulk APK upload</h3>
-      <p class="muted small" style="margin-bottom:12px">Select many APK files at once. Each file is matched to its app by file name
+      <p class="muted small" style="margin-bottom:12px">Select many APK files at once. Each file is matched to its app by file name — and if the app is not listed yet, its listing is created automatically
       (like <strong>bgmi.apk</strong> or <strong>spotify.apk</strong>), uploaded one by one, its icon is added automatically,
       and the app becomes Available. Keep this page open while uploading.</p>
       <label class="btn primary" style="cursor:pointer;display:inline-block">Choose APK files
