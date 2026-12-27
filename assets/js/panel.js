@@ -288,6 +288,20 @@ async function bulkUploadApks(fileList){
           uploaded = true;
         }catch(err){ lastErr = err; }
       }
+      if(!uploaded && file.size <= 50*1024*1024){
+        // Fallback: upload through our server when direct storage upload is blocked
+        try{
+          setStatus('→ ' + a.name + ' · trying another route…');
+          const fr = await fetch(CFG.supabaseUrl + '/functions/v1/indus-apk?action=upload', {
+            method:'POST',
+            headers:{ Authorization:'Bearer '+session.access_token, 'x-file-name': fileName,
+              'Content-Type':'application/vnd.android.package-archive' },
+            body: file });
+          const fj = await fr.json().catch(()=>({}));
+          if(fr.ok && fj.ok) uploaded = true;
+          else lastErr = new Error(fj.error || 'server upload failed');
+        }catch(err){ lastErr = err; }
+      }
       if(!uploaded) throw lastErr || new Error('upload failed');
       const body = {
         apk_url: CFG.supabaseUrl + '/functions/v1/indus-apk?action=download&file=' + encodeURIComponent(fileName),
