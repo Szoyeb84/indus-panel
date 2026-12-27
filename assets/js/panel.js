@@ -429,6 +429,8 @@ function editApp(id){
       document.getElementById('apkUrl').value =
         CFG.supabaseUrl + '/functions/v1/indus-apk?action=download&file=' + encodeURIComponent(fileName);
       document.getElementById('apkHash').value = hash;
+      const sizeInput = document.querySelector('input[name="size_mb"]');
+      if(sizeInput) sizeInput.value = Math.round(file.size/104857.6)/10;
       msg.textContent = 'APK uploaded. Press Save changes.';
       // Auto-icon: pull the launcher icon out of the APK he just uploaded
       try{
