@@ -131,7 +131,7 @@ async function extractApkIcon(buf){
   ).map(e => ({ e, score:
       densityScore(e.name) * 2 +
       (/(ic_launcher|app_icon|icon|logo)/i.test(e.name) ? 20 : 0) +
-      (/mipmap/i.test(e.name) ? 3 : 0) -
+      (/mipmap/i.test(e.name) ? 15 : -5) -
       (/round/i.test(e.name) ? 2 : 0)
   })).sort((a,b)=>b.score-a.score);
   const extractEntry = async e => {
