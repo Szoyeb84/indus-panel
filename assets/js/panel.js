@@ -219,6 +219,9 @@ async function createListingForFile(fileName){
 }
 
 async function bulkUploadApks(fileList){
+  // Keep the phone screen awake while uploading, so he can put the phone down
+  let wakeLock = null;
+  try{ wakeLock = await navigator.wakeLock?.request('screen'); }catch(e){}
   const box = document.getElementById('bulkList');
   const files = [...fileList];
   box.innerHTML = files.map((f,i)=>{
@@ -254,21 +257,38 @@ async function bulkUploadApks(fileList){
       const rj = await r.json().catch(()=>({}));
       if(!r.ok || !rj.ok) throw new Error('upload could not start');
       const fileName = a.slug + '-' + Date.now() + '.apk';
-      await new Promise((resolve,reject)=>{
-        const xhr = new XMLHttpRequest();
-        xhr.open('POST', rj.uploadUrl);
-        xhr.setRequestHeader('Authorization', rj.token);
-        xhr.setRequestHeader('X-Bz-File-Name', encodeURIComponent(fileName));
-        xhr.setRequestHeader('Content-Type', 'application/vnd.android.package-archive');
-        xhr.setRequestHeader('X-Bz-Content-Sha1', sha1);
-        xhr.upload.onprogress = ev=>{
-          if(ev.lengthComputable)
-            setStatus('→ ' + a.name + ' · uploading ' + Math.round(ev.loaded/ev.total*100) + '%');
-        };
-        xhr.onload = ()=> (xhr.status>=200 && xhr.status<300) ? resolve() : reject(new Error('upload failed'));
-        xhr.onerror = ()=> reject(new Error('internet problem'));
-        xhr.send(file);
-      });
+      // Upload with automatic retries, so a shaky connection does not kill the batch
+      let uploaded = false, lastErr = null;
+      for(let attempt = 1; attempt <= 3 && !uploaded; attempt++){
+        try{
+          let upUrl = rj.uploadUrl, upToken = rj.token;
+          if(attempt > 1){
+            setStatus('→ ' + a.name + ' · retrying (' + attempt + '/3)…');
+            const rr = await fetch(CFG.supabaseUrl + '/functions/v1/indus-apk?action=upload-url',
+              { headers:{ Authorization:'Bearer '+session.access_token } });
+            const rrj = await rr.json().catch(()=>({}));
+            if(rr.ok && rrj.ok){ upUrl = rrj.uploadUrl; upToken = rrj.token; }
+            await new Promise(res=>setTimeout(res, 2000 * attempt));
+          }
+          await new Promise((resolve,reject)=>{
+            const xhr = new XMLHttpRequest();
+            xhr.open('POST', upUrl);
+            xhr.setRequestHeader('Authorization', upToken);
+            xhr.setRequestHeader('X-Bz-File-Name', encodeURIComponent(fileName));
+            xhr.setRequestHeader('Content-Type', 'application/vnd.android.package-archive');
+            xhr.setRequestHeader('X-Bz-Content-Sha1', sha1);
+            xhr.upload.onprogress = ev=>{
+              if(ev.lengthComputable)
+                setStatus('→ ' + a.name + ' · uploading ' + Math.round(ev.loaded/ev.total*100) + '%');
+            };
+            xhr.onload = ()=> (xhr.status>=200 && xhr.status<300) ? resolve() : reject(new Error('upload failed'));
+            xhr.onerror = ()=> reject(new Error('internet problem'));
+            xhr.send(file);
+          });
+          uploaded = true;
+        }catch(err){ lastErr = err; }
+      }
+      if(!uploaded) throw lastErr || new Error('upload failed');
       const body = {
         apk_url: CFG.supabaseUrl + '/functions/v1/indus-apk?action=download&file=' + encodeURIComponent(fileName),
         apk_hash: hash,
@@ -306,6 +326,7 @@ async function bulkUploadApks(fileList){
   summary.style.cssText = 'padding:12px 0;font-weight:600';
   summary.textContent = 'Finished: ' + done + ' of ' + files.length + ' APKs uploaded.';
   box.appendChild(summary);
+  try{ await wakeLock?.release(); }catch(e){}
   await loadBase();
 }
 
