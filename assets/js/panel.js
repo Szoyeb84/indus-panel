@@ -45,7 +45,7 @@ async function loadBase(){
 
 function render(){
   ({dashboard:renderDashboard, apps:renderApps, addapp:renderAddApp,
-    submissions:renderSubmissions, requests:renderRequests, users:renderUsers, site:renderSite}[currentView] || renderDashboard)();
+    submissions:renderSubmissions, requests:renderRequests, users:renderUsers, site:renderSite, spotlight:renderSpotlight}[currentView] || renderDashboard)();
 }
 
 async function renderDashboard(){
@@ -979,6 +979,72 @@ async function setRole(id, role){
   }catch(e){ alert(e.message); renderUsers(); }
 }
 
+
+
+// ---- Spotlight banners: photo + event details, Play Store style ----
+async function renderSpotlight(){
+  view.innerHTML = '<h2>Spotlight</h2><p class="sub">Banners at the top of the store. Add a photo, event title and details.</p><p class="state">Loading…</p>';
+  let rows = [];
+  try{ rows = await api('/rest/v1/spotlights?select=*&order=sort_order,created_at'); }
+  catch(e){ view.innerHTML = '<h2>Spotlight</h2><p class="state">'+esc(e.message)+'</p>'; return; }
+  const appOptions = sel => '<option value="">No app link</option>' + apps.map(a =>
+    `<option value="${esc(a.slug)}" ${a.slug===sel?'selected':''}>${esc(a.name)}</option>`).join('');
+  view.innerHTML = `<h2>Spotlight</h2><p class="sub">Banners at the top of the store. Add a photo, event title and details.</p>
+    <div class="panel"><h3 style="margin-bottom:12px">New banner</h3>
+      <form id="spotForm">
+        <label>Tag<input name="tag" value="Special event" placeholder="Special event"></label>
+        <label>Title<input name="title" required placeholder="BGMI winter event is live"></label>
+        <label>Details<input name="subtitle" placeholder="New outfits, crates and snow modes"></label>
+        <label>Photo<input type="file" name="photo" accept="image/*"></label>
+        <label>Open app<select name="app_slug">${appOptions('')}</select></label>
+        <label>Button text<input name="button_text" value="View"></label>
+        <button class="btn primary" type="submit">Add banner</button>
+        <p class="state" id="spotMsg"></p>
+      </form></div>
+    ${rows.map(r=>`<div class="panel" style="margin-top:14px">
+      ${r.image_url?`<img src="${esc(r.image_url)}" style="width:100%;max-height:220px;object-fit:cover;border-radius:14px;margin-bottom:10px">`:''}
+      <strong>${esc(r.title)}</strong> <span class="muted small">${esc(r.tag||'')} · ${r.is_active?'Live':'Hidden'}</span>
+      <p class="muted" style="margin:6px 0">${esc(r.subtitle||'')}</p>
+      <button class="btn small" onclick="toggleSpotlight('${r.id}',${!r.is_active})">${r.is_active?'Hide':'Show'}</button>
+      <button class="btn small" onclick="deleteSpotlight('${r.id}')">Delete</button>
+    </div>`).join('') || '<p class="state">No banners yet.</p>'}`;
+  document.getElementById('spotForm').onsubmit = async ev => {
+    ev.preventDefault();
+    const f = new FormData(ev.target);
+    const msg = document.getElementById('spotMsg');
+    msg.textContent = 'Saving…';
+    try{
+      let imageUrl = null;
+      const photo = f.get('photo');
+      if(photo && photo.size){
+        const ext = (photo.name.split('.').pop()||'jpg').toLowerCase();
+        const path = 'spotlight/' + Date.now() + '.' + ext;
+        const r = await fetch(CFG.supabaseUrl + '/storage/v1/object/app-screenshots/' + path, {
+          method:'POST',
+          headers:{ apikey: CFG.supabasePublishableKey, Authorization:'Bearer '+session.access_token,
+            'Content-Type': photo.type || 'image/jpeg', 'x-upsert':'true' },
+          body: photo });
+        if(!r.ok) throw new Error('Photo upload failed');
+        imageUrl = CFG.supabaseUrl + '/storage/v1/object/public/app-screenshots/' + path;
+      }
+      await api('/rest/v1/spotlights', { method:'POST', headers:{Prefer:'return=minimal'},
+        body: JSON.stringify({ tag:f.get('tag').trim()||'Spotlight', title:f.get('title').trim(),
+          subtitle:f.get('subtitle').trim()||null, image_url:imageUrl,
+          app_slug:f.get('app_slug')||null, button_text:f.get('button_text').trim()||'View' }) });
+      renderSpotlight();
+    }catch(err){ msg.textContent = err.message; }
+  };
+}
+async function toggleSpotlight(id, value){
+  await api('/rest/v1/spotlights?id=eq.'+id, { method:'PATCH', headers:{Prefer:'return=minimal'},
+    body: JSON.stringify({ is_active:value }) });
+  renderSpotlight();
+}
+async function deleteSpotlight(id){
+  if(!confirm('Delete this banner?')) return;
+  await api('/rest/v1/spotlights?id=eq.'+id, { method:'DELETE', headers:{Prefer:'return=minimal'} });
+  renderSpotlight();
+}
 
 async function renderSite(){
   const view=document.getElementById('view');
