@@ -95,6 +95,172 @@ async function renderDashboard(){
   }catch(e){ view.innerHTML = '<h2>Dashboard</h2><p class="state">'+esc(e.message)+'</p>'; }
 }
 
+// Read the real app name from inside an APK (AndroidManifest label, resolved via resources.arsc)
+function parseStringPool(bytes, off) {
+  const dv = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  const headerSize = dv.getUint16(off + 2, true);
+  const count = dv.getUint32(off + 8, true);
+  const flags = dv.getUint32(off + 16, true);
+  const stringsStart = dv.getUint32(off + 20, true);
+  const utf8 = (flags & 0x100) !== 0;
+  const offsets = [];
+  for (let i = 0; i < count; i++) offsets.push(dv.getUint32(off + headerSize + i * 4, true));
+  const readStr = (idx) => {
+    if (idx < 0 || idx >= count) return null;
+    let p = off + stringsStart + offsets[idx];
+    if (utf8) {
+      const len8 = () => { let v = bytes[p++]; if (v & 0x80) v = ((v & 0x7f) << 8) | bytes[p++]; return v; };
+      len8(); const blen = len8();
+      return new TextDecoder().decode(bytes.subarray(p, p + blen));
+    }
+    let len = dv.getUint16(p, true); p += 2;
+    if (len & 0x8000) { len = ((len & 0x7fff) << 16) | dv.getUint16(p, true); p += 2; }
+    let s = "";
+    for (let i = 0; i < len; i++) s += String.fromCharCode(dv.getUint16(p + i * 2, true));
+    return s;
+  };
+  return { count, readStr };
+}
+function manifestLabel(bytes) {
+  const dv = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  let pool = null, label = null, labelRef = null;
+  let off = 8;
+  while (off + 8 <= bytes.length) {
+    const type = dv.getUint16(off, true);
+    const size = dv.getUint32(off + 4, true);
+    if (size < 8) break;
+    if (type === 0x0001) pool = parseStringPool(bytes, off);
+    if (type === 0x0102 && pool) { // start element
+      const nameIdx = dv.getUint32(off + 20, true);
+      const elName = pool.readStr(nameIdx);
+      if (elName === "application" || elName === "activity" || elName === "activity-alias") {
+        const attrStart = dv.getUint16(off + 24, true);
+        const attrSize = dv.getUint16(off + 26, true);
+        const attrCount = dv.getUint16(off + 28, true);
+        for (let i = 0; i < attrCount; i++) {
+          const a = off + 16 + attrStart + i * attrSize;
+          const aName = pool.readStr(dv.getUint32(a + 4, true));
+          if (aName === "label") {
+            const raw = dv.getInt32(a + 8, true);
+            const dataType = bytes[a + 15];
+            const data = dv.getUint32(a + 16, true);
+            if (raw !== -1) { const s = pool.readStr(raw); if (s && elName === "application") label = s; else if (s && !label) label = s; }
+            else if (dataType === 0x01) { if (elName === "application") labelRef = data; else if (!labelRef) labelRef = data; }
+          }
+        }
+      }
+    }
+    off += size;
+  }
+  return { label, labelRef };
+}
+function arscString(bytes, resId) {
+  // Find entry by resource id in resources.arsc, return its string value
+  const dv = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  let globalPool = null;
+  let off = 12;
+  const pkgIdWanted = (resId >> 24) & 0xff, typeIdWanted = (resId >> 16) & 0xff, entryIdxWanted = resId & 0xffff;
+  while (off + 8 <= bytes.length) {
+    const type = dv.getUint16(off, true);
+    const headerSize = dv.getUint16(off + 2, true);
+    const size = dv.getUint32(off + 4, true);
+    if (size < 8) break;
+    if (type === 0x0001 && !globalPool) globalPool = parseStringPool(bytes, off);
+    if (type === 0x0200) { // package
+      const pkgId = dv.getUint32(off + 8, true);
+      let p = off + headerSize;
+      const end = off + size;
+      while (p + 8 <= end) {
+        const t = dv.getUint16(p, true);
+        const hs = dv.getUint16(p + 2, true);
+        const sz = dv.getUint32(p + 4, true);
+        if (sz < 8) break;
+        if (t === 0x0201 && pkgId === pkgIdWanted) { // type chunk
+          const typeId = bytes[p + 8];
+          if (typeId === typeIdWanted) {
+            const entryCount = dv.getUint32(p + 12, true);
+            const entriesStart = dv.getUint32(p + 16, true);
+            if (entryIdxWanted < entryCount) {
+              const eOff = dv.getUint32(p + hs + entryIdxWanted * 4, true);
+              if (eOff !== 0xffffffff) {
+                const e = p + entriesStart + eOff;
+                const eSize = dv.getUint16(e, true);
+                const eFlags = dv.getUint16(e + 2, true);
+                if (!(eFlags & 0x0001)) { // not complex
+                  const v = e + eSize;
+                  const dataType = bytes[v + 3];
+                  const data = dv.getUint32(v + 4, true);
+                  if (dataType === 0x03 && globalPool) return globalPool.readStr(data);
+                }
+              }
+            }
+          }
+        }
+        p += sz;
+      }
+    }
+    off += size;
+  }
+  return null;
+}
+async function readApkLabel(getEntry) {
+  try {
+    const manifest = await getEntry("AndroidManifest.xml");
+    if (!manifest) return null;
+    const { label, labelRef } = manifestLabel(manifest);
+    if (label && label.trim()) return label.trim();
+    if (labelRef) {
+      const arsc = await getEntry("resources.arsc");
+      if (arsc) {
+        const s = arscString(arsc, labelRef);
+        if (s && s.trim() && !s.startsWith("@")) return s.trim();
+      }
+    }
+  } catch (_e) { /* fall back to file name */ }
+  return null;
+}
+
+// Read real app name from inside an APK ArrayBuffer, or null
+async function readApkName(buf){
+  try{
+    const dv = new DataView(buf), bytes = new Uint8Array(buf);
+    let eocd = -1;
+    for(let i = bytes.length - 22; i >= Math.max(0, bytes.length - 65557); i--){
+      if(dv.getUint32(i, true) === 0x06054b50){ eocd = i; break; }
+    }
+    if(eocd < 0) return null;
+    const count = dv.getUint16(eocd + 10, true);
+    let off = dv.getUint32(eocd + 16, true);
+    const entries = {}, dec = new TextDecoder();
+    for(let n = 0; n < count && off + 46 <= bytes.length; n++){
+      if(dv.getUint32(off, true) !== 0x02014b50) break;
+      const method = dv.getUint16(off + 10, true);
+      const compSize = dv.getUint32(off + 20, true);
+      const nameLen = dv.getUint16(off + 28, true);
+      const extraLen = dv.getUint16(off + 30, true);
+      const commentLen = dv.getUint16(off + 32, true);
+      const localOff = dv.getUint32(off + 42, true);
+      const name = dec.decode(bytes.subarray(off + 46, off + 46 + nameLen));
+      entries[name] = { method, compSize, localOff };
+      off += 46 + nameLen + extraLen + commentLen;
+    }
+    const getEntry = async name => {
+      const e = entries[name]; if(!e) return null;
+      const lo = e.localOff;
+      if(dv.getUint32(lo, true) !== 0x04034b50) return null;
+      const start = lo + 30 + dv.getUint16(lo + 26, true) + dv.getUint16(lo + 28, true);
+      const comp = bytes.subarray(start, start + e.compSize);
+      if(e.method === 0) return comp;
+      if(e.method === 8){
+        const stream = new Blob([comp]).stream().pipeThrough(new DecompressionStream('deflate-raw'));
+        return new Uint8Array(await new Response(stream).arrayBuffer());
+      }
+      return null;
+    };
+    return await readApkLabel(getEntry);
+  }catch(e){ return null; }
+}
+
 // Extract launcher icon from an APK (zip) ArrayBuffer. Returns {blob, ext} or null.
 async function extractApkIcon(buf){
   const dv = new DataView(buf);
@@ -213,8 +379,13 @@ function guessCategory(name){
   const tools = categories.find(x=>x.name==='Tools');
   return tools ? tools.id : (categories[0]||{}).id;
 }
-async function createListingForFile(fileName){
-  const name = cleanAppName(fileName);
+async function createListingForFile(fileName, file){
+  let name = cleanAppName(fileName);
+  if(file){
+    const real = await readApkName(await file.arrayBuffer()).catch(()=>null);
+    if(real) name = real;
+  }
+  if(name === 'Lite') name = 'Facebook Lite';
   const slug = name.toLowerCase().replace(/[^a-z0-9]+/g,'-').replace(/^-|-$/g,'') || 'app-' + Date.now();
   const rows = await api('/rest/v1/apps', { method:'POST', headers:{Prefer:'return=representation'},
     body: JSON.stringify({
@@ -253,7 +424,7 @@ async function bulkUploadApks(fileList){
     if(!a){
       try{
         setStatus('Creating listing automatically…');
-        a = await createListingForFile(file.name);
+        a = await createListingForFile(file.name, file);
       }catch(err){
         setStatus('Could not create listing (' + err.message + ').');
         continue;
